@@ -157,8 +157,8 @@ function journeyHTML() {
   }).join('');
   return title('Company journey', 'Work from opening the books through quarterly reporting and a recommendation to the directors.') +
     `<section class="sheet prose"><div class="panel-head"><h2>April · Open the books</h2><span class="chip ${ready ? 'done' : ''}">${ready ? 'Completed' : 'In progress'}</span></div>
-      <p>Post the founders’ investment and the first month’s documents. Prepare the April accounts and confirm the bank reconciliation.</p>
-      <div class="actions">${cta}${ready ? '<a class="btn" href="#inbox">Review April inbox</a>' : ''}</div></section>` +
+      <p>Post the founders’ investment, sales invoices, purchase invoices, credit notes and payments. Reconcile the bank and supplier statements, then prepare the April accounts.</p>
+      <div class="actions">${cta}<a class="btn" href="#bookkeeping">Daily bookkeeping desk</a>${ready ? '<a class="btn" href="#inbox">Review April inbox</a>' : ''}</div></section>` + bookkeepingChecksHTML() +
     sections.map(([heading, steps]) => `<section class="sheet"><h2>${heading}</h2><div class="scroll"><table>
       <thead><tr><th>Date</th><th>Work item</th><th>Role</th><th>Status</th></tr></thead><tbody>${rows(steps)}</tbody></table></div></section>`).join('');
 }
@@ -189,6 +189,7 @@ function downloadPortfolio() {
   if (!aprilReady() || nextCampaignStep()) return;
   const rows = ['Kestrel Lane Homeware Ltd', 'Practice portfolio', '',
     `April bank reconciliation · Statement ${gbp(recCalc().stmtClose)} · Ledger ${gbp(recCalc().ledgerBal)}`,
+    ...['calder', 'tameside'].map(id => { const check = supplierStatementCalc(id); return `April supplier statement · ${id === 'calder' ? 'Calder Ceramics' : 'Tameside Textiles'} · ${check.done ? 'Reconciled' : 'Not yet reconciled'}`; }),
     `May results · Sales ${gbp(caseRange(MAY_START, MAY_END).m.sales)} · Profit before tax ${gbp(caseRange(MAY_START, MAY_END).m.np)}`,
     `Quarter closing balances · Bank ${gbp(caseLedger().m.bank)} · Debtors ${gbp(caseLedger().m.debtors)} · Creditors ${gbp(caseLedger().m.creditors)}`,
     'Quarter VAT worksheet', ...campaignVatBoxes().map((value, i) => `Box ${i + 1} · ${gbp(value)}`), '',

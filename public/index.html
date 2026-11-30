@@ -44,6 +44,7 @@ h3{font-size:14px;font-weight:600}
 p{margin:0}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 #app{display:grid;grid-template-columns:208px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100%}
 .appbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;background:var(--rail);color:var(--rail-ink);padding:7px 14px;border-bottom:1px solid var(--rail-line)}
@@ -136,6 +137,7 @@ td.cr{padding-left:28px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .allocation-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px}
 .allocation-fields label{display:grid;gap:4px;min-width:0}
+#invoice-entry-form :is(input,select),#supplier-statement-form select{font-size:1rem;min-height:40px}
 .allocation-fields :is(input,select),#ageing-date{width:100%;max-width:100%;min-width:0;padding:7px 8px;border:1px solid var(--rule);border-radius:5px;background:var(--sheet)}
 #ageing-date{width:auto}
 #contact-allocation{display:grid;gap:8px}
@@ -412,6 +414,11 @@ a.btn { text-decoration: none; display: inline-block; }
 <script src="campaign-reports.js"></script>
 <script src="campaign.js"></script>
 <script src="workspace-account.js"></script>
+<script src="invoices.js"></script>
+<script src="supplier-statements.js"></script>
+<script src="bookkeeping.js"></script>
+<script src="organisation-data.js"></script>
+<script src="organisation.js"></script>
 <script>
 /* Kestrel Lane Homeware Ltd: chart of accounts, tasks and ledger maths. Pure data and functions. */
 const gbp = (n, dp = 2) => {
@@ -1238,13 +1245,14 @@ const VISITOR_KEY = 'kestrel-lane-trial-visitor';
 let state = { done: {}, journals: [], allocations: [], mayBankMatches: [], campaign: {}, rec: {}, day: 0, opened: {}, me: null };
 let view = 'dashboard', cursor = null, draft = null, ledgerAcc = '1200', confirmReset = false, syncMode = 'browser';
 const MODULES = [
+  { id: 'organisation', name: 'Organisation operations', links: [['organisation', 'Large organisation workspace']] },
   { id: 'home', name: 'Company overview', links: [['dashboard', 'Overview'], ['journey', 'Company journey']] },
-  { id: 'tasks', name: 'Daily tasks', links: [['inbox', 'Inbox'], ['all-tasks', 'Task list']],
+  { id: 'tasks', name: 'Daily tasks', links: [['inbox', 'Inbox'], ['bookkeeping', 'Daily bookkeeping'], ['all-tasks', 'Task list']],
     process: [['Read the document', 'inbox'], ['Decide the entry', ''], ['Post it', ''], ['Check the ledger', 'trial-balance']] },
-  { id: 'customers', name: 'Customers', links: [['customers', 'Customer list'], ['batch-sales', 'Batch invoices'], ['sales-practice', 'Sales and receipts'], ['aged-debtors', 'Aged debtors']],
-    process: [['Sales invoice', 'journals'], ['Goods despatched', ''], ['Customer receipt', ''], ['Allocate', 'customers'], ['Aged debtors', 'aged-debtors']] },
-  { id: 'suppliers', name: 'Suppliers', links: [['suppliers', 'Supplier list'], ['batch-purchase', 'Batch invoices'], ['aged-creditors', 'Aged creditors']],
-    process: [['Order placed', ''], ['Supplier invoice', 'journals'], ['Payment run', ''], ['Remittance', 'suppliers'], ['Aged creditors', 'aged-creditors']] },
+  { id: 'customers', name: 'Customers', links: [['customers', 'Customer list'], ['sales-invoices', 'Sales invoices'], ['batch-sales', 'Coding practice'], ['sales-practice', 'Sales and receipts'], ['aged-debtors', 'Aged debtors']],
+    process: [['Sales invoice', 'sales-invoices'], ['Goods despatched', ''], ['Customer receipt', ''], ['Allocate', 'customers'], ['Aged debtors', 'aged-debtors']] },
+  { id: 'suppliers', name: 'Suppliers', links: [['suppliers', 'Supplier list'], ['purchase-invoices', 'Purchase invoices'], ['supplier-statements', 'Statement reconciliation'], ['batch-purchase', 'Coding practice'], ['aged-creditors', 'Aged creditors']],
+    process: [['Order placed', ''], ['Supplier invoice', 'purchase-invoices'], ['Payment run', 'inbox'], ['Statement reconciliation', 'supplier-statements'], ['Aged creditors', 'aged-creditors']] },
   { id: 'bank', name: 'Bank', links: [['bank', 'Bank accounts'], ['bank-reconciliation', 'April reconciliation'], ['may-bank-match', 'May statement sample']],
     process: [['Statement arrives', 'bank-reconciliation'], ['Post missing items', 'inbox'], ['Match entries', 'bank-reconciliation'], ['Explain the gap', 'bank-reconciliation']] },
   { id: 'products', name: 'Products', links: [['products', 'Product records']],
@@ -1258,8 +1266,8 @@ const MODULES = [
   { id: 'company', name: 'Company', links: [['how', 'How this works'], ['company-file', 'Company file'], ['progress', 'Your progress'], ['backup', 'Backup and restore'], ['account', 'Your account']] },
 ];
 const VIEWS = MODULES.flatMap(m => m.links);
-const moduleOf = v => MODULES.find(m => m.links.some(l => l[0] === (v === 'journal-detail' ? 'audit-trail' : v === 'campaign' ? 'journey' : v))) || (['record', 'stmt', 'remit'].includes(v) ? MODULES.find(m => m.id === ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).kind === 'c' ? 'customers' : 'suppliers')) : null) || MODULES[0];
-const viewLabel = v => v === 'campaign' ? 'Company journey' : v === 'journal-detail' ? 'Journal detail' : ['record', 'stmt', 'remit'].includes(v) ? ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).name || 'Record') + (v === 'stmt' ? ', statement' : v === 'remit' ? ', remittance' : '') : (VIEWS.find(l => l[0] === v) || ['', ''])[1];
+const moduleOf = v => MODULES.find(m => m.links.some(l => l[0] === (v === 'invoice-entry' ? (invoiceTask(GUIDED_JOURNALS.get(invoiceId)) === 'sales' ? 'sales-invoices' : 'purchase-invoices') : v === 'journal-detail' ? 'audit-trail' : v === 'campaign' ? 'journey' : v))) || (['record', 'stmt', 'remit'].includes(v) ? MODULES.find(m => m.id === ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).kind === 'c' ? 'customers' : 'suppliers')) : null) || MODULES[0];
+const viewLabel = v => v === 'invoice-entry' ? 'Invoice posting' : v === 'campaign' ? 'Company journey' : v === 'journal-detail' ? 'Journal detail' : ['record', 'stmt', 'remit'].includes(v) ? ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).name || 'Record') + (v === 'stmt' ? ', statement' : v === 'remit' ? ', remittance' : '') : (VIEWS.find(l => l[0] === v) || ['', ''])[1];
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (Math.abs(n) < 0.005 ? '' : gbp(n).replace('£', ''));
@@ -1347,7 +1355,10 @@ function readProgress(s, profile = null) {
   }
   const inferredDay = TASKS.reduce((day, t) => done[t.id] ? DAYS.indexOf(t.date) : day, 0);
   const day = Number.isInteger(s.day) && s.day >= 0 && s.day < DAYS.length ? s.day : inferredDay;
-  return { done, journals, allocations, mayBankMatches, campaign, rec: s.rec && typeof s.rec === 'object' ? s.rec : {},
+  const rec = s.rec && typeof s.rec === 'object' && !Array.isArray(s.rec) ? { ...s.rec } : {};
+  rec.supplierStatements = readSupplierStatements(rec.supplierStatements, journals);
+  rec.organisation = readOrganisation(rec.organisation);
+  return { done, journals, allocations, mayBankMatches, campaign, rec,
     day, opened: s.opened && typeof s.opened === 'object' ? s.opened : {},
     me: profile, updated: typeof s.updated === 'string' ? s.updated : '' };
 }
@@ -1882,7 +1893,7 @@ function deskHTML() {
   if (cursor == null || cursor > nxtLim) cursor = lim;
   const t = TASKS[cursor], done = !!state.done[t.id];
   if (!done && (!draft || draft.id !== t.id)) draft = newDraft(t);
-  const work = done ? doneHTML(t, cursor) : t.kind === 'journal' ? journalFormHTML(t) : t.kind === 'numeric' ? numericFormHTML(t) : choiceFormHTML(t);
+  const work = done ? doneHTML(t, cursor) : invoiceTask(t) ? `<h2>${invoiceTask(t) === 'sales' ? 'Sales' : 'Purchase'} invoice posting</h2><p>Use the document to enter the invoice details, account coding and VAT. Posting it completes this inbox item and updates the company books.</p><a class="btn primary" href="#invoice-${t.id}">Open invoice entry</a>` : t.kind === 'journal' ? journalFormHTML(t) : t.kind === 'numeric' ? numericFormHTML(t) : choiceFormHTML(t);
   const first = '';
   const dayOver = end || TASKS[cur].date > today();
   return `<div class="head"><div><div class="meta"><span class="chip">Level ${t.level} · ${esc(LEVELS[t.level - 1].name)}</span><span>${fmtDate(t.date)}</span>${t.date < today() ? '<span class="chip grey">Overdue</span>' : ''}${done ? '<span class="chip done">Done</span>' : ''}</div>
@@ -1900,7 +1911,7 @@ function allTasksHTML() {
     if (t.level !== lv) { lv = t.level; h += `<tr class="grp"><td colspan="5">Level ${lv}: ${esc(LEVELS[lv - 1].name)}</td></tr>`; }
     const r = state.done[t.id];
     const st = r ? (r.r ? '<span class="chip grey">Answer shown</span>' : r.n === 1 ? '<span class="chip done">First time</span>' : `<span class="chip done">${r.n} attempts</span>`) : i === cur ? '<span class="chip">Current</span>' : 'Locked';
-    h += `<tr class="${i <= cur ? 'open' : 'lock'}" ${i <= cur ? `data-act="open" data-i="${i}" tabindex="0"` : ''}><td class="code">${i + 1}</td><td>${shortDate(t.date)}</td><td>${esc(t.title)}</td><td>${t.kind === 'journal' ? 'Journal' : t.kind === 'numeric' ? 'Figures' : 'Judgement'}</td><td>${st}</td></tr>`;
+    h += `<tr class="${i <= cur ? 'open' : 'lock'}" ${i <= cur ? `data-act="open" data-i="${i}" tabindex="0"` : ''}><td class="code">${i + 1}</td><td>${shortDate(t.date)}</td><td>${esc(t.title)}</td><td>${invoiceTask(t) ? (invoiceTask(t) === 'sales' ? 'Sales document' : 'Purchase document') : t.kind === 'journal' ? 'Journal' : t.kind === 'numeric' ? 'Figures' : 'Judgement'}</td><td>${st}</td></tr>`;
   });
   return title('All tasks', 'Tasks unlock in order, the way the month happened. Select a finished task to see the entry and the reasoning again.') +
     `<div class="sheet"><div class="scroll"><table class="tasklist"><thead><tr><th>No.</th><th>Date</th><th>Task</th><th>Type</th><th>Status</th></tr></thead><tbody>${h}</tbody></table></div></div>`;
@@ -2012,7 +2023,7 @@ function companyHTML() {
 const SKILLS = [
   [1, 'Double entry for share capital, loans and fixed assets'], [1, 'Purchase invoices and supplier credit notes with VAT'], [1, 'Sales invoices and credit notes with VAT'],
   [1, 'Receipts, payments and part payments'], [1, 'Petty cash and VAT inclusive receipts'], [1, 'Payroll journal with PAYE and NI'],
-  [2, 'Bank reconciliation with timing differences'], [2, 'Prepayments and accruals'], [2, 'Depreciation and closing stock'], [2, 'VAT position and control account checks'], [2, 'Profit and loss account and balance sheet from a trial balance'],
+  [2, 'Bank reconciliation with timing differences'], [2, 'Supplier statement reconciliation with credit notes and payments in transit'], [2, 'Prepayments and accruals'], [2, 'Depreciation and closing stock'], [2, 'VAT position and control account checks'], [2, 'Profit and loss account and balance sheet from a trial balance'],
   [3, 'Margin, liquidity and debtor day ratios'], [3, 'Budget variances'], [3, 'Profit against cash'], [3, 'Break even analysis'],
   [4, 'Cash flow forecasting'], [4, 'Credit terms and customer concentration'], [4, 'Pricing and discount decisions'], [4, 'Payback and investment appraisal'], [4, 'Working capital and growth'],
 ];
@@ -2029,12 +2040,12 @@ function progressHTML() {
     const mo = i === 0 || d.slice(5, 7) !== DAYS[i - 1].slice(5, 7) ? `<span class="cmo">${monthLabel(d)}</span>` : '';
     return mo + `<span class="cday ${cls}" title="${esc(fmtDate(d))}: ${ts.filter(t => state.done[t.id]).length} of ${ts.length} posted">${Number(d.slice(8))}</span>`;
   }).join('');
-  return title('Progress') + `<div class="sheet daycal"><div class="qhead"><span class="ph">The working year so far</span><span class="ph">Day ${Math.min(state.day + 1, DAYS.length)} of ${DAYS.length}</span></div>
+  return title('Progress') + bookkeepingChecksHTML() + `<div class="sheet daycal"><div class="qhead"><span class="ph">The working year so far</span><span class="ph">Day ${Math.min(state.day + 1, DAYS.length)} of ${DAYS.length}</span></div>
   <div class="calrow">${cal}</div><div class="calkey"><span class="cday done">\u00a0</span> all posted <span class="cday part">\u00a0</span> left open <span class="cday now">\u00a0</span> today <span class="cday wait">\u00a0</span> not reached</div></div>
   <div class="tiles"><div class="tile"><b>${recs.length} / ${TASKS.length}</b><span>tasks completed</span></div><div class="tile"><b>${recs.length ? Math.round(first / recs.length * 100) : 0}%</b><span>right first time</span></div>
   <div class="tile"><b>${esc(LEVELS[levelOf(cur) - 1].role)}</b><span>current role</span></div></div>
   <div class="grid2"><div class="sheet"><h2>By level</h2><div class="scroll"><table><thead><tr><th>Level</th><th class="num">Done</th><th class="num">First time</th><th class="num">Answer shown</th></tr></thead><tbody>${rows}</tbody></table></div></div>
-  <div class="sheet"><h2>Skills practised</h2><div class="scroll"><table><tbody>${SKILLS.map(s => `<tr><td>${esc(s[1])}</td><td style="text-align:right">${lvDone(s[0]) ? '<span class="chip done">Practised</span>' : `<span class="chip grey">Level ${s[0]}</span>`}</td></tr>`).join('')}</tbody></table></div></div></div>
+  <div class="sheet"><h2>Skills practised</h2><div class="scroll"><table><tbody>${SKILLS.map(s => `<tr><td>${esc(s[1])}</td><td style="text-align:right">${(bookkeepingSkillDone(s[1]) ?? lvDone(s[0])) ? '<span class="chip done">Practised</span>' : `<span class="chip grey">Level ${s[0]}</span>`}</td></tr>`).join('')}</tbody></table></div></div></div>
   <div class="sheet"><h3>Start again</h3><p style="color:var(--muted);max-width:68ch">Clears every posting, tick and note, and puts you back on the morning of day one. Useful once you have finished and want a clean run, or when you are handing the link to someone else to try.</p>
   ${confirmReset ? '<div class="confirm"><span>This deletes everything you have posted.</span><button class="btn small" data-act="reset-yes">Yes, start again</button><button class="btn small" data-act="reset-no">Keep my progress</button></div>' : '<div class="actions"><button class="btn" data-act="reset">Start again from 1 April</button></div>'}</div>`;
 }
@@ -2087,6 +2098,7 @@ function dashboardHTML() {
     <a class="tile" href="#trial-balance"><span>April sales</span><b>${gbp(april.sales, 0)}</b><small>Net of VAT</small></a>
   </div>
   ${next}
+  <div class="actions"><a class="btn primary" href="#organisation">Large organisation workspace</a><a class="btn" href="#bookkeeping">Daily bookkeeping desk</a><a class="btn" href="#sales-invoices">Sales invoices</a><a class="btn" href="#purchase-invoices">Purchase invoices</a><a class="btn" href="#supplier-statements">Reconcile supplier statements</a></div>
   <div class="grid2">
     <div class="sheet"><div class="panel-head"><h3>Money coming in</h3><a href="#customers">Customers</a></div>${bars(debt, 'good')}</div>
     <div class="sheet"><div class="panel-head"><h3>Bills to pay</h3><a href="#suppliers">Suppliers</a></div>${bars(cred, 'warn')}</div>
@@ -2500,7 +2512,7 @@ function recordHTML() {
       <tr><td>Payment terms</td><td>${p.terms} days from invoice</td></tr>
       ${p.limit ? `<tr><td>Credit limit</td><td class="num">${gbp(p.limit, 0)}</td></tr>` : ''}
       <tr class="tot"><td>Balance</td><td class="num">${gbp(bal)}</td></tr></tbody></table></div>
-      <div class="actions"><a class="btn small" href="#${p.kind === 'c' ? 'stmt' : 'remit'}-${p.code.toLowerCase()}">${p.kind === 'c' ? 'Statement' : 'Remittance advice'}</a>
+      <div class="actions"><a class="btn small" href="#${p.kind === 'c' ? 'sales-invoices' : 'purchase-invoices'}">${p.kind === 'c' ? 'Sales' : 'Purchase'} invoices</a>${p.kind === 's' ? '<a class="btn small" href="#supplier-statements">Reconcile statement</a>' : ''}<a class="btn small" href="#${p.kind === 'c' ? 'stmt' : 'remit'}-${p.code.toLowerCase()}">${p.kind === 'c' ? 'Statement' : 'Remittance advice'}</a>
         <a class="btn small ghost" href="#${p.kind === 'c' ? 'aged-debtors' : 'aged-creditors'}">Aged analysis</a></div>
       ${p.limit ? `<div class="hb"><span>Credit used</span><div class="track"><i class="${used > 90 ? 'warn' : ''}" style="width:${Math.min(100, Math.max(2, used))}%"></i></div><b class="num">${used}%</b></div>` : ''}</div>
     <div class="sheet"><h2>Activity</h2><div class="scroll"><table><thead><tr><th>Type</th><th>Date</th><th>Ref</th><th>Details</th><th class="num">Amount</th><th class="num">Balance</th></tr></thead>
@@ -2633,8 +2645,8 @@ function batchHTML(kind) {
     <td class="num">${money((parseN(r.net) || 0) + (parseN(r.vat) || 0)) || ''}</td></tr>`).join('');
   const tn = b.rows.reduce((s2, r) => s2 + (parseN(r.net) || 0), 0), tv = b.rows.reduce((s2, r) => s2 + (parseN(r.vat) || 0), 0);
   return title(kind === 'sales' ? 'Batch sales invoices' : 'Batch purchase invoices',
-    `Enter a pile of ${kind === 'sales' ? 'sales' : 'supplier'} invoices in one go, the way a clerk works through a day's post. Nothing here touches the company's books, so use it to practise coding and VAT as often as you like.`) + `
-  <div class="sheet"><div class="scroll"><table class="jform batch"><thead><tr><th>A/C</th><th>Date</th><th>N/C</th><th>Details</th><th class="num">Net £</th><th>T/C</th><th class="num">VAT £</th><th class="num">Total £</th></tr></thead><tbody>${rows}</tbody></table></div>
+    `Enter a pile of ${kind === 'sales' ? 'sales' : 'supplier'} invoices in one go, the way a clerk works through a day's post. This coding worksheet is separate from the company books. Use the invoice register to post the source documents to your saved company.`) + `
+  <p><a class="btn primary" href="#${kind === 'sales' ? 'sales-invoices' : 'purchase-invoices'}">Open ${kind === 'sales' ? 'sales' : 'purchase'} invoice register</a></p><div class="sheet"><div class="scroll"><table class="jform batch"><thead><tr><th>A/C</th><th>Date</th><th>N/C</th><th>Details</th><th class="num">Net £</th><th>T/C</th><th class="num">VAT £</th><th class="num">Total £</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="totals"><span>Net <b>${gbp(tn)}</b></span><span>VAT <b>${gbp(tv)}</b></span><span>Gross <b>${gbp(tn + tv)}</b></span></div>
     ${b.fb ? `<div class="fb ${b.fb[0]}">${b.fb[1]}</div>` : ''}
     ${b.posted ? `<div class="sheet"><h3>The double entry this batch would post</h3><div class="scroll"><table><thead><tr><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${b.posted}</tbody></table></div></div>` : ''}
@@ -2681,7 +2693,7 @@ function backupHTML() {
   const n = count(state.done);
   return title('Backup and restore', 'Keep a copy of your work outside the app, or put a saved copy back.', '') + `
   <div class="grid2">
-    <div class="sheet prose"><h2>Back up</h2><p>Saves your task progress, posted journals, bank reconciliation, and allocations. Your first name stays out of the file.</p>
+    <div class="sheet prose"><h2>Back up</h2><p>Saves your task progress, posted invoices and journals, bank and supplier reconciliations, and allocations. Your first name stays out of the file.</p>
       <p class="quiet">${n} of ${TASKS.length} tasks recorded.</p>
       <div class="actions"><button class="btn primary" data-act="backup">Download a backup</button></div>
     </div>
@@ -2776,7 +2788,7 @@ function recCalc() {
 }
 
 function updateRec(matches, finalized) {
-  state.rec = { matches, finalized };
+  state.rec = { ...state.rec, matches, finalized };
   recFeedback = '';
   saveLocal();
   pushRemote();
@@ -2823,6 +2835,18 @@ function recSumHTML(c) {
 
 function reconcileHTML() {
   const c = recCalc();
+  const missing = BANK_STATEMENT.filter(row => !c.lines.some(line => bankMatch(row, line)));
+  const outstanding = c.lines.filter(line => !Object.values(c.matches).includes(line.id));
+  const missingHTML = missing.length ? `<section class="sheet prose"><h2>Missing from your cash book</h2>
+    <p>Read and post the source document before matching it. Bank charges and interest need their own entries; matching a statement does not post them for you.</p>
+    <details class="ref"><summary>${missing.length} statement item${missing.length === 1 ? '' : 's'} to post or investigate</summary><div class="actions">${missing.map(row => {
+      const index = TASKS.findIndex(task => task.id === row[5]), task = TASKS[index];
+      return task.date <= today() ? `<button class="btn small" data-act="open" data-i="${index}">${esc(task.title)}</button>` : `<span>${esc(task.title)} · available ${shortDate(task.date)}</span>`;
+    }).join('')}</div></details></section>` : '';
+  const timingHTML = `<section class="sheet prose"><h2>Explain the outstanding entries</h2>
+    <p>Cheques already entered in your books can reach the bank after the statement date. Keep these as timing differences until they clear; do not post the payment a second time.</p>
+    <div class="scroll"><table><thead><tr><th>Ledger reference</th><th>Amount</th><th>Explanation</th></tr></thead><tbody>${outstanding.map(line =>
+      `<tr><td><a href="#journal-${line.task}">${esc(line.ref)}</a></td><td class="num">${gbp(line.dr || line.cr)}</td><td>${APRIL_OUTSTANDING_TASKS.has(line.task) ? 'Unpresented cheque at 30 April' : 'Match to the statement or investigate before closing'}</td></tr>`).join('') || '<tr><td colspan="3">No unmatched cash-book entries.</td></tr>'}</tbody></table></div></section>`;
   let balance = 0;
   const statementRows = BANK_STATEMENT.map(([date, details, out, incoming, statementId]) => {
     balance += incoming - out;
@@ -2847,10 +2871,12 @@ function reconcileHTML() {
       ${recFeedback ? `<div id="rec-feedback" class="fb bad" role="alert" tabindex="-1">${esc(recFeedback)}</div>` : ''}
       <div class="scroll"><table class="rec-table"><thead><tr><th>Date</th><th>Details</th><th class="num">Out</th><th class="num">In</th><th class="num">Balance</th><th>Ledger match</th></tr></thead><tbody>${statementRows}</tbody></table></div>
     </div>
+    ${missingHTML}
     <div class="sheet"><h2>April bank ledger</h2>
       <div class="scroll"><table><thead><tr><th>Date</th><th>Reference</th><th>Details</th><th class="num">In</th><th class="num">Out</th><th>Status</th></tr></thead>
       <tbody>${ledgerRows || '<tr><td colspan="6" class="quiet">No bank entries posted yet.</td></tr>'}</tbody></table></div>
     </div>
+    ${timingHTML}
     <div class="sheet narrow">${recSumHTML(c)}</div>`;
 }
 
@@ -2869,7 +2895,7 @@ function processHTML(mod) {
 }
 function topbarHTML() {
   if (view === 'feedback') return '<div class="selbar"><div class="crumb"><b>Trial feedback</b></div></div>';
-  const mod = moduleOf(view), d = campaignDate() || today();
+  const mod = moduleOf(view), d = view === 'organisation' ? organisationSource().asOf : campaignDate() || today();
   return `<div class="selbar"><div class="crumb"><b>${esc(mod.name)}</b><span>\u203a</span><span>${esc(viewLabel(view))}</span></div>
     <div class="tb-right"><span>Program date <b>${shortDate(d)} 2026</b></span><span>Period <b>${monthLabel(d)}</b></span></div></div>`;
 }
@@ -2882,11 +2908,15 @@ function workStorageLabel() {
   return syncMode === 'account' ? 'Saved to your Claude account' : 'Saved in this browser';
 }
 function statusHTML() {
+  if (view === 'organisation') {
+    const data = organisationSource(), stats = organisationStats();
+    return `<span>${esc(data.name)}</span><span>Organisation practice · ${shortDate(data.asOf)} 2026</span><span>${stats.postedInvoices} / ${stats.invoiceCount} invoices recorded</span><span>Bank ${gbp(stats.bankBalancePence / 100)}</span><span class="right">${workStorageLabel()}</span>`;
+  }
   const cur = curIdx(), L = currentLedger(), open = openCount();
   return `<span>${esc(US)}</span><span>Day ${Math.min(state.day + 1, DAYS.length)} \u00b7 ${dayLabel(today())}</span><span>Signed in as ${esc(LEVELS[levelOf(cur) - 1].role)}</span>
   <span>Cash at bank ${gbp(L.m.bank)}</span><span>${open} item${open === 1 ? '' : 's'} open</span><span class="right">${workStorageLabel()}</span>`;
 }
-let lastKey = '', alertBox = '', recordCode = '', journalId = '', listFilter = '', restoreMsg = null;
+let lastKey = '', alertBox = '', recordCode = '', journalId = '', invoiceId = '', listFilter = '', restoreMsg = null;
 const batch = {};
 const mobileLayout = window.matchMedia('(max-width:900px)');
 const menuToggle = document.getElementById('menu-toggle'), rail = document.getElementById('rail');
@@ -2929,7 +2959,7 @@ function render() {
   try { renderNow(); queueTableCheck(); } finally { rendering = false; }
 }
 function renderNow() {
-  const fn = { 'dashboard': dashboardHTML, 'journey': journeyHTML, 'campaign': campaignHTML, 'account': accountHTML, 'inbox': deskHTML, 'all-tasks': allTasksHTML, 'customers': () => partiesHTML('c'), 'suppliers': () => partiesHTML('s'), 'aged-debtors': () => agedHTML('c'), 'aged-creditors': () => agedHTML('s'), 'audit-trail': auditHTML, 'sales-practice': salesPracticeHTML, 'journal-detail': journalDetailHTML, 'record': recordHTML, 'stmt': () => partyDoc('stmt'), 'remit': () => partyDoc('remit'), 'batch-sales': () => batchHTML('sales'), 'batch-purchase': () => batchHTML('purchase'), 'backup': backupHTML, 'bank': bankHTML, 'bank-reconciliation': reconcileHTML, 'may-bank-match': mayBankMatchHTML, 'journals': daybookHTML, 'nominal-ledger': ledgerHTML, 'chart-of-accounts': chartHTML, 'products': productsHTML, 'month-end': monthEndHTML, 'year-end': yearEndHTML,
+  const fn = { 'dashboard': dashboardHTML, 'organisation': organisationHTML, 'bookkeeping': bookkeepingHTML, 'sales-invoices': () => invoiceRegisterHTML('sales'), 'purchase-invoices': () => invoiceRegisterHTML('purchase'), 'invoice-entry': () => invoiceDetailHTML(invoiceId), 'supplier-statements': supplierStatementsHTML, 'journey': journeyHTML, 'campaign': campaignHTML, 'account': accountHTML, 'inbox': deskHTML, 'all-tasks': allTasksHTML, 'customers': () => partiesHTML('c'), 'suppliers': () => partiesHTML('s'), 'aged-debtors': () => agedHTML('c'), 'aged-creditors': () => agedHTML('s'), 'audit-trail': auditHTML, 'sales-practice': salesPracticeHTML, 'journal-detail': journalDetailHTML, 'record': recordHTML, 'stmt': () => partyDoc('stmt'), 'remit': () => partyDoc('remit'), 'batch-sales': () => batchHTML('sales'), 'batch-purchase': () => batchHTML('purchase'), 'backup': backupHTML, 'bank': bankHTML, 'bank-reconciliation': reconcileHTML, 'may-bank-match': mayBankMatchHTML, 'journals': daybookHTML, 'nominal-ledger': ledgerHTML, 'chart-of-accounts': chartHTML, 'products': productsHTML, 'month-end': monthEndHTML, 'year-end': yearEndHTML,
     'trial-balance': trialBalanceHTML, 'profit-and-loss': () => statementsHTML('pl'), 'balance-sheet': () => statementsHTML('bs'), 'vat-return': vatHTML, 'company-file': companyHTML, 'progress': progressHTML, 'feedback': feedbackHTML, 'how': howHTML }[view] || dashboardHTML;
   const keep = mobileLayout.matches ? window.scrollY : main.scrollTop;
   if (!state.me) {
@@ -2950,7 +2980,7 @@ function renderNow() {
   document.getElementById('statusbar').innerHTML = statusHTML();
   main.innerHTML = `<div class="wrap">${alertBox ? `<div class="fb bad">${esc(alertBox)}</div>` : ''}${processHTML(moduleOf(view))}${html}</div>`;
   alertBox = '';
-  const key = view + ':' + (view === 'inbox' ? cursor : view === 'journal-detail' ? journalId : view === 'campaign' ? campaignId : '');
+  const key = view + ':' + (view === 'inbox' ? cursor : view === 'journal-detail' ? journalId : view === 'invoice-entry' ? invoiceId : view === 'campaign' ? campaignId : '');
   const nextScroll = key === lastKey ? keep : 0;
   if (mobileLayout.matches) window.scrollTo(0, nextScroll);
   else main.scrollTop = nextScroll;
@@ -2975,6 +3005,7 @@ function route() {
   if (h === 'feedback') view = 'feedback';
   else if (h.startsWith('campaign-')) { campaignId = h.slice(9); view = 'campaign'; }
   else if (h.startsWith('nominal-') && Object.hasOwn(ACC, h.slice(8))) { ledgerAcc = h.slice(8); view = 'nominal-ledger'; }
+  else if (h.startsWith('invoice-')) { invoiceId = h.slice(8); view = 'invoice-entry'; }
   else if (h.startsWith('journal-')) { journalId = h.slice(8); view = 'journal-detail'; }
   else if (h.indexOf('record-') === 0) { recordCode = h.slice(7); view = 'record'; }
   else if (h.indexOf('stmt-') === 0) { recordCode = h.slice(5); view = 'stmt'; }
@@ -3090,6 +3121,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const el = e.target, f = el.dataset.f;
   if (!el.isConnected) return;
+  if (f?.startsWith('organisation-')) { organisationChange(el); return; }
   if (f === 'rec-match') {
     changeProgress(() => {
       if (!el.isConnected) return;
@@ -3135,6 +3167,7 @@ document.addEventListener('keydown', e => {
     if (i > 0) { e.preventDefault(); const f = e.target.dataset.f; draft.rows[i][f] = draft.rows[i - 1][f]; render(); const el = document.getElementById(f + '-' + i); if (el) el.focus(); }
     return;
   }
+  if (e.key === 'Enter' && e.target?.dataset?.f === 'organisation-search') { e.preventDefault(); organisationChange(e.target); return; }
   if (e.key !== 'Enter') return;
   const tr = e.target.closest && e.target.closest('tr[data-act="open"]');
   if (tr) { tr.click(); return; }
@@ -3152,17 +3185,19 @@ document.addEventListener('mousedown', e => {
   const el = e.target.closest('[data-act="pickm"]');
   if (el) { e.preventDefault(); pickMatch(el); }
 });
-const progressActions = new Set(['rec-finalize', 'rec-reopen', 'post', 'check', 'answer', 'startday', 'nextday', 'setname', 'reset-yes']);
+const progressActions = new Set(['supplier-statement-reopen', 'rec-finalize', 'rec-reopen', 'post', 'check', 'answer', 'startday', 'nextday', 'setname', 'reset-yes']);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const act = () => { if (el.isConnected) runAction(el); };
-  if (progressActions.has(el.dataset.act)) changeProgress(act);
+  if (progressActions.has(el.dataset.act) || ['organisation-payment', 'organisation-bank-match', 'organisation-statement-check'].includes(el.dataset.act)) changeProgress(act);
   else act();
 });
 function runAction(el) {
   const act = el.dataset.act, t = TASKS[cursor];
-  if (act === 'portfolio') downloadPortfolio();
+  if (act.startsWith('organisation-')) organisationAction(act, el);
+  else if (act === 'supplier-statement-reopen' || act === 'supplier-statement-select') supplierStatementAction(act, el.dataset.id);
+  else if (act === 'portfolio') downloadPortfolio();
   else if (act === 'account-register-link' || act === 'account-signin-link') { accountMode = act === 'account-register-link' ? 'register' : 'sign-in'; accountMessage = ''; }
   else if (act.startsWith('account-')) accountAction(act);
   else if (act === 'b-check') batchCheck(el.dataset.kind);
@@ -3209,6 +3244,7 @@ function runAction(el) {
   else if (act === 'reset-yes') { const keepMe = state.me; state = { done: {}, journals: [], allocations: [], mayBankMatches: [], campaign: {}, rec: {}, day: 0, opened: {}, me: keepMe }; evening = false; draft = null; cursor = null; confirmReset = false; saveLocal(); pushRemote(); location.hash = 'dashboard'; render(); }
 }
 const progressForms = new Map([
+  ['organisation-invoice-form', submitOrganisationInvoice], ['invoice-entry-form', submitInvoice], ['supplier-statement-form', submitSupplierStatement],
   ['sales-posting-form', submitSalesPosting], ['may-bank-match-form', submitMayBankMatch],
   ['reverse-posting-form', submitReversal], ['contact-allocation', submitAllocation], ['campaign-form', submitCampaign],
 ]);
