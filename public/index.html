@@ -134,6 +134,12 @@ td.cr{padding-left:28px}
 .totals b{color:var(--ink)}
 .totals .off{color:var(--red)}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.allocation-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px}
+.allocation-fields label{display:grid;gap:4px;min-width:0}
+.allocation-fields :is(input,select),#ageing-date{width:100%;max-width:100%;min-width:0;padding:7px 8px;border:1px solid var(--rule);border-radius:5px;background:var(--sheet)}
+#ageing-date{width:auto}
+#contact-allocation{display:grid;gap:8px}
+#allocation-message:empty{display:none}
 .fb{border-radius:6px;padding:10px 12px;font-size:14px;max-width:70ch}
 .fb.bad{background:var(--red-soft);color:var(--red)}
 .fb.hint{background:var(--amber-soft);color:var(--amber)}
@@ -229,6 +235,7 @@ details.ask[open] summary{margin-bottom:10px}
 
 .head .btn{flex:none}
 tr.matched td{color:var(--muted);background:var(--good-soft)}
+.rec-table select{width:100%;min-width:11rem;max-width:22rem;padding:6px;border:1px solid var(--rule);border-radius:5px;background:var(--sheet)}
 td input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);cursor:pointer}
 
 :root{--stripe:rgba(19,36,28,.035)}
@@ -400,6 +407,11 @@ a.btn { text-decoration: none; display: inline-block; }
   </div>
   <aside class="rail" id="rail"></aside><div class="col"><header class="topbar" id="topbar"></header><main id="main"></main></div><footer class="statusbar" id="statusbar"></footer>
 </div>
+<script src="campaign-operations.js"></script>
+<script src="campaign-purchasing.js"></script>
+<script src="campaign-reports.js"></script>
+<script src="campaign.js"></script>
+<script src="workspace-account.js"></script>
 <script>
 /* Kestrel Lane Homeware Ltd: chart of accounts, tasks and ledger maths. Pure data and functions. */
 const gbp = (n, dp = 2) => {
@@ -419,6 +431,7 @@ const ACCOUNTS = [
   ['1230', 'Petty cash', 'CA'],
   ['2100', 'Trade creditors', 'CL'],
   ['2109', 'Accruals', 'CL'],
+  ['2112', 'Goods received not invoiced', 'CL'],
   ['2200', 'VAT on sales (output VAT)', 'CL'],
   ['2201', 'VAT on purchases (input VAT)', 'CL'],
   ['2210', 'PAYE and NI payable', 'CL'],
@@ -428,6 +441,7 @@ const ACCOUNTS = [
   ['4000', 'Sales', 'INC'],
   ['4900', 'Other income', 'INC'],
   ['5000', 'Purchases', 'COS'],
+  ['5001', 'Inventory cost of sales', 'COS'],
   ['5201', 'Closing stock', 'COS'],
   ['6201', 'Advertising', 'OH'],
   ['7000', 'Wages and salaries', 'OH'],
@@ -461,14 +475,19 @@ const US = 'Kestrel Lane Homeware Ltd';
 
 /* Ledger maths --------------------------------------------------------- */
 function makeLedger(lines) {
-  const bal = code => lines.reduce((s, l) => (l.code === code ? s + l.dr - l.cr : s), 0);
+  const balances = new Map();
+  for (const line of lines) {
+    const pence = Math.round(line.dr * 100) - Math.round(line.cr * 100);
+    balances.set(line.code, (balances.get(line.code) || 0) + pence);
+  }
+  const bal = code => (balances.get(code) || 0) / 100;
   const grp = g => ACCOUNTS.filter(a => a[2] === g).reduce((s, a) => s + bal(a[0]), 0);
   const r = n => Math.round(n * 100) / 100;
   const m = {};
   m.sales = r(-grp('INC'));
   m.purchases = r(bal('5000'));
   m.closingStock = r(-bal('5201'));
-  m.cos = r(m.purchases - m.closingStock);
+  m.cos = r(grp('COS'));
   m.gp = r(m.sales - m.cos);
   m.overheads = r(grp('OH'));
   m.opProfit = r(m.gp - m.overheads);
@@ -487,12 +506,12 @@ function makeLedger(lines) {
   m.creditors = r(-bal('2100'));
   m.accruals = r(-bal('2109'));
   m.paye = r(-bal('2210'));
-  m.cl = r(m.creditors + m.accruals + m.paye + Math.max(-m.vatRecoverable, 0));
+  m.cl = r(-grp('CL') + Math.max(m.vatRecoverable, 0));
   m.nca = r(m.ca - m.cl);
   m.loan = r(-bal('2300'));
   m.netAssets = r(m.fa + m.nca - m.loan);
   m.shareCap = r(-bal('3000'));
-  m.equity = r(m.shareCap + m.np);
+  m.equity = r(-grp('EQ') + m.np);
   m.fixedCosts = r(m.overheads + m.interest);
   m.creditSalesGross = r(lines.filter(l => l.code === '1100' && l.inv).reduce((s, l) => s + l.dr - l.cr, 0));
   const party = name => r(lines.filter(l => l.party === name && (l.code === '1100' || l.code === '2100')).reduce((s, l) => s + l.dr - l.cr, 0));
@@ -847,7 +866,7 @@ const TASKS = [
   {
     id: 'm10', level: 2, date: '2026-04-30', kind: 'numeric', title: 'Who owes what',
     doc: { kind: 'Month end note', from: 'Priya Nair, Managing Director', to: 'Finance', rows: [['Please confirm the customer and supplier balances agree to the control accounts before we close April.', null]] },
-    brief: 'Open Customers and Suppliers for each balance, then the Trial balance for the two totals. Every customer and every supplier is listed below, so the individual balances should add up to the totals exactly.',
+    brief: 'Open Aged debtors and Aged creditors for the open items and unallocated payments. Compare each report total with the Trial balance. The individual account balances should add up to those totals.',
     fields: [
       { k: 'moor', label: 'Moorside Garden Centre owes', a: (m, L) => L.party('Moorside Garden Centre') },
       { k: 'hr', label: 'Hollins & Reed Interiors owe', a: (m, L) => L.party('Hollins & Reed Interiors') },
@@ -1111,14 +1130,14 @@ const MONTH_END = [
 
 /* Bank statement rows for the month end tasks */
 const BANK_STATEMENT = [
-  ['2026-04-01', 'Share subscription', 0, 40000], ['2026-04-01', 'Loan advance LN 55120', 0, 15000],
-  ['2026-04-01', 'FP Greenmount Estates', 4500, 0], ['2026-04-02', 'Card Bolton Road Van Centre', 14400, 0],
-  ['2026-04-07', 'DD Shieldline Insurance', 1200, 0], ['2026-04-08', 'Cash withdrawal', 200, 0],
-  ['2026-04-13', 'Merchant Services settlement', 0, 1800], ['2026-04-15', 'Card Elton Service Station', 96, 0],
-  ['2026-04-17', 'FP The Copper Kettle', 0, 4800], ['2026-04-20', 'FP Brightdesk Office Ltd', 3600, 0],
-  ['2026-04-24', 'DD Northwave Telecom', 72, 0], ['2026-04-27', 'BACS Hollins & Reed', 0, 7800],
-  ['2026-04-28', 'FP Calder Ceramics Ltd', 14400, 0], ['2026-04-30', 'BACS payroll', 4200, 0],
-  ['2026-04-30', 'Loan interest', 75, 0], ['2026-04-30', 'Account charges', 25, 0],
+  ['2026-04-01', 'Share subscription', 0, 40000, 'apr-01', 't01'], ['2026-04-01', 'Loan advance LN 55120', 0, 15000, 'apr-02', 't02'],
+  ['2026-04-01', 'FP Greenmount Estates', 4500, 0, 'apr-03', 't03'], ['2026-04-02', 'Card Bolton Road Van Centre', 14400, 0, 'apr-04', 't04'],
+  ['2026-04-07', 'DD Shieldline Insurance', 1200, 0, 'apr-05', 't07'], ['2026-04-08', 'Cash withdrawal', 200, 0, 'apr-06', 't09'],
+  ['2026-04-13', 'Merchant Services settlement', 0, 1800, 'apr-07', 't13'], ['2026-04-15', 'Card Elton Service Station', 96, 0, 'apr-08', 't15'],
+  ['2026-04-17', 'FP The Copper Kettle', 0, 4800, 'apr-09', 't17'], ['2026-04-20', 'FP Brightdesk Office Ltd', 3600, 0, 'apr-10', 't18'],
+  ['2026-04-24', 'DD Northwave Telecom', 72, 0, 'apr-11', 't22'], ['2026-04-27', 'BACS Hollins & Reed', 0, 7800, 'apr-12', 't23'],
+  ['2026-04-28', 'FP Calder Ceramics Ltd', 14400, 0, 'apr-13', 't24'], ['2026-04-30', 'BACS payroll', 4200, 0, 'apr-14', 't28'],
+  ['2026-04-30', 'Loan interest', 75, 0, 'apr-15', 'm02'], ['2026-04-30', 'Account charges', 25, 0, 'apr-16', 'm01'],
 ];
 
 
@@ -1131,29 +1150,102 @@ const DAY_NOTE = {
   '2026-05-05': 'April is closed. Yesterday was the early May bank holiday. Now the directors want to know what the figures actually say.',
 };
 
+const APRIL_END = '2026-04-30';
+const MAY_START = '2026-05-01';
+const MAY_END = '2026-05-31';
+const MAY_BANK_CREDIT = { date: '2026-05-05', ref: 'MAY-RECEIPT-01', pence: 4000, party: 'The Copper Kettle' };
+const GUIDED_JOURNALS = new Map(TASKS.filter(t => t.kind === 'journal').map(t => [t.id, t]));
+
 function linesFor(task) {
-  return task.lines.map(l => ({ date: task.date, task: task.id, ref: task.doc.ref || task.doc.kind, desc: task.title, code: l[0], dr: l[1], cr: l[2], party: task.party || null, inv: !!task.inv }));
+  return task.lines.map((l, i) => ({
+    id: task.id + ':' + i, date: task.date, task: task.id, ref: task.doc.ref || task.doc.kind,
+    desc: task.title, code: l[0], dr: l[1], cr: l[2], party: task.party || null, inv: !!task.inv,
+  }));
 }
 function ledgerAt(i) {
-  const lines = [];
-  for (let k = 0; k < i && k < TASKS.length; k++) if (TASKS[k].kind === 'journal') lines.push(...linesFor(TASKS[k]));
-  return makeLedger(lines);
+  const byId = new Map(state.journals.map(j => [j.id, j]));
+  const journals = TASKS.slice(0, i).map(t => byId.get(t.id)).filter(Boolean);
+  return makeLedger(journals.flatMap(linesFor));
+}
+function postedJournals(asOf = QUARTER_END) {
+  return state.journals.filter(j => j.date <= asOf).sort((a, b) => a.date.localeCompare(b.date));
+}
+function currentLedger(asOf) {
+  return makeLedger(postedJournals(asOf).flatMap(linesFor));
+}
+function reportDate() {
+  const last = postedJournals().at(-1)?.date;
+  return [today(), last || '', campaignDate()].sort().at(-1);
+}
+function postingDate() {
+  return today() > MAY_START ? today() : MAY_START;
+}
+function parsePence(value) {
+  const text = String(value ?? '').trim().replace(/^£\s*/, '').replace(/^\./, '0.');
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(text)) return NaN;
+  const [pounds, pennies = ''] = text.replace(/,/g, '').split('.');
+  const amount = Number(pounds) * 100 + Number(pennies.padEnd(2, '0'));
+  return Number.isSafeInteger(amount) && amount <= 99999999999 ? amount : NaN;
+}
+function normaliseJournal(rows) {
+  const amounts = new Map();
+  for (const [code, dr, cr] of rows) {
+    const signed = dr - cr;
+    const previous = amounts.get(code) || 0;
+    if (previous && Math.sign(previous) !== Math.sign(signed)) return null;
+    amounts.set(code, previous + signed);
+  }
+  return [...amounts].map(([code, pence]) => [code, Math.max(pence, 0) / 100, Math.max(-pence, 0) / 100]);
+}
+function journalMatches(lines, expected) {
+  const actual = new Map(lines.map(([code, dr, cr]) => [code, Math.round(dr * 100) - Math.round(cr * 100)]));
+  return actual.size === lines.length && actual.size === expected.length &&
+    expected.every(([code, dr, cr]) => actual.get(code) === Math.round(dr * 100) - Math.round(cr * 100));
+}
+function guidedPosting(task, lines = task.lines, createdAt = null) {
+  return {
+    id: task.id, kind: 'journal', date: task.date, title: task.title, doc: task.doc,
+    party: task.party || null, inv: !!task.inv, lines, createdAt, mode: 'guided',
+  };
+}
+function isMayDate(date) {
+  return typeof date === 'string' && /^2026-05-(?:0[1-9]|[12]\d|3[01])$/.test(date);
+}
+function buildSalesPosting(id, type, party, date, ref, pence, createdAt) {
+  const isInvoice = type === 'SI';
+  const vat = isInvoice ? Math.round(pence / 5) : 0;
+  return {
+    id, type, kind: 'journal', mode: 'practice', party, date, pence, createdAt,
+    title: isInvoice ? 'Sales invoice' : 'Customer receipt',
+    doc: { kind: isInvoice ? 'Sales invoice' : 'Customer receipt', ref },
+    inv: isInvoice,
+    lines: isInvoice
+      ? [['1100', (pence + vat) / 100, 0], ['4000', 0, pence / 100], ...(vat ? [['2200', 0, vat / 100]] : [])]
+      : [['1200', pence / 100, 0], ['1100', 0, pence / 100]],
+  };
+}
+function buildReversal(id, original, date, reason, createdAt) {
+  return {
+    id, type: 'RV', kind: 'journal', mode: 'practice', party: original.party, date, reason, createdAt,
+    title: 'Reverse ' + original.title.toLowerCase(), doc: { kind: 'Reversal', ref: original.doc.ref },
+    reverses: original.id, inv: original.inv, lines: original.lines.map(([code, dr, cr]) => [code, cr, dr]),
+  };
 }
 
 /* Interface for the Kestrel Lane practice ledger. */
 const KEY = 'kestrel-lane-ledger-v1';
 const VISITOR_KEY = 'kestrel-lane-trial-visitor';
-let state = { done: {}, rec: {}, day: 0, opened: {}, me: null };
+let state = { done: {}, journals: [], allocations: [], mayBankMatches: [], campaign: {}, rec: {}, day: 0, opened: {}, me: null };
 let view = 'dashboard', cursor = null, draft = null, ledgerAcc = '1200', confirmReset = false, syncMode = 'browser';
 const MODULES = [
-  { id: 'home', name: 'Company overview', links: [['dashboard', 'Overview']] },
+  { id: 'home', name: 'Company overview', links: [['dashboard', 'Overview'], ['journey', 'Company journey']] },
   { id: 'tasks', name: 'Daily tasks', links: [['inbox', 'Inbox'], ['all-tasks', 'Task list']],
     process: [['Read the document', 'inbox'], ['Decide the entry', ''], ['Post it', ''], ['Check the ledger', 'trial-balance']] },
-  { id: 'customers', name: 'Customers', links: [['customers', 'Customer list'], ['batch-sales', 'Batch invoices'], ['aged-debtors', 'Aged debtors']],
+  { id: 'customers', name: 'Customers', links: [['customers', 'Customer list'], ['batch-sales', 'Batch invoices'], ['sales-practice', 'Sales and receipts'], ['aged-debtors', 'Aged debtors']],
     process: [['Sales invoice', 'journals'], ['Goods despatched', ''], ['Customer receipt', ''], ['Allocate', 'customers'], ['Aged debtors', 'aged-debtors']] },
   { id: 'suppliers', name: 'Suppliers', links: [['suppliers', 'Supplier list'], ['batch-purchase', 'Batch invoices'], ['aged-creditors', 'Aged creditors']],
     process: [['Order placed', ''], ['Supplier invoice', 'journals'], ['Payment run', ''], ['Remittance', 'suppliers'], ['Aged creditors', 'aged-creditors']] },
-  { id: 'bank', name: 'Bank', links: [['bank', 'Bank accounts'], ['bank-reconciliation', 'Reconciliation']],
+  { id: 'bank', name: 'Bank', links: [['bank', 'Bank accounts'], ['bank-reconciliation', 'April reconciliation'], ['may-bank-match', 'May statement sample']],
     process: [['Statement arrives', 'bank-reconciliation'], ['Post missing items', 'inbox'], ['Match entries', 'bank-reconciliation'], ['Explain the gap', 'bank-reconciliation']] },
   { id: 'products', name: 'Products', links: [['products', 'Product records']],
     process: [['Supplier invoice', 'suppliers'], ['Goods into stock', 'products'], ['Sold to a customer', 'customers'], ['Stock count', 'products'], ['Closing value', 'balance-sheet']] },
@@ -1163,12 +1255,11 @@ const MODULES = [
     process: [['Journals', 'journals'], ['Account activity', 'nominal-ledger'], ['Trial balance', 'trial-balance']] },
   { id: 'financials', name: 'Financials', links: [['trial-balance', 'Trial balance'], ['profit-and-loss', 'Profit and loss'], ['balance-sheet', 'Balance sheet'], ['vat-return', 'VAT return'], ['audit-trail', 'Audit trail']],
     process: [['Audit trail', 'audit-trail'], ['Trial balance', 'trial-balance'], ['Profit and loss', 'profit-and-loss'], ['Balance sheet', 'balance-sheet'], ['VAT return', 'vat-return']] },
-  { id: 'company', name: 'Company', links: [['how', 'How this works'], ['company-file', 'Company file'], ['progress', 'Your progress'], ['backup', 'Backup and restore']] },
+  { id: 'company', name: 'Company', links: [['how', 'How this works'], ['company-file', 'Company file'], ['progress', 'Your progress'], ['backup', 'Backup and restore'], ['account', 'Your account']] },
 ];
 const VIEWS = MODULES.flatMap(m => m.links);
-const moduleOf = v => MODULES.find(m => m.links.some(l => l[0] === v)) || (['record', 'stmt', 'remit'].includes(v) ? MODULES.find(m => m.id === ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).kind === 'c' ? 'customers' : 'suppliers')) : null) || MODULES[0];
-const viewLabel = v => ['record', 'stmt', 'remit'].includes(v) ? ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).name || 'Record') + (v === 'stmt' ? ', statement' : v === 'remit' ? ', remittance' : '') : (VIEWS.find(l => l[0] === v) || ['', ''])[1];
-const lockedView = v => (v === 'profit-and-loss' && !state.done.m11) || (v === 'balance-sheet' && !state.done.m12) || (v === 'vat-return' && !state.done.m09);
+const moduleOf = v => MODULES.find(m => m.links.some(l => l[0] === (v === 'journal-detail' ? 'audit-trail' : v === 'campaign' ? 'journey' : v))) || (['record', 'stmt', 'remit'].includes(v) ? MODULES.find(m => m.id === ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).kind === 'c' ? 'customers' : 'suppliers')) : null) || MODULES[0];
+const viewLabel = v => v === 'campaign' ? 'Company journey' : v === 'journal-detail' ? 'Journal detail' : ['record', 'stmt', 'remit'].includes(v) ? ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).name || 'Record') + (v === 'stmt' ? ', statement' : v === 'remit' ? ', remittance' : '') : (VIEWS.find(l => l[0] === v) || ['', ''])[1];
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (Math.abs(n) < 0.005 ? '' : gbp(n).replace('£', ''));
@@ -1187,8 +1278,134 @@ const dayLabel = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { we
 const monthLabel = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 let evening = false;
 
-function loadLocal() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.done) state = { done: s.done, rec: s.rec || {}, day: s.day || 0, opened: s.opened || {}, me: s.me || null }; } catch (e) {} }
-function saveLocal() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+function readProgress(s, profile = null) {
+  const done = {};
+  for (const t of TASKS) {
+    const result = s.done?.[t.id];
+    if (result && Number.isInteger(result.n) && result.n > 0) {
+      done[t.id] = { n: result.n, r: result.r ? 1 : 0, h: Number.isSafeInteger(result.h) && result.h > 0 ? result.h : 0 };
+    }
+  }
+  const campaign = done.m12 ? readCampaign(s.campaign) : {};
+  const saved = Array.isArray(s.journals) ? s.journals : [];
+  const journals = [];
+  const byId = new Map();
+  const reversed = new Set();
+  const references = new Set();
+  const save = j => { journals.push(j); byId.set(j.id, j); };
+  for (const item of saved) {
+    if (!item || typeof item.id !== 'string' || byId.has(item.id)) continue;
+    const createdAt = typeof item.createdAt === 'string' && Number.isFinite(Date.parse(item.createdAt)) ? item.createdAt : null;
+    if (item.mode === 'campaign' && Object.hasOwn(campaign, item.stepId)) {
+      const posted = normalCampaignJournal(item, campaignById.get(item.stepId), createdAt);
+      if (posted) save(posted);
+      continue;
+    }
+    const task = GUIDED_JOURNALS.get(item.id);
+    if (task && done[item.id]) {
+      const lines = item.lines;
+      if (Array.isArray(lines) && lines.every(l => Array.isArray(l) && l.length === 3 &&
+            typeof l[1] === 'number' && typeof l[2] === 'number' &&
+            Number.isSafeInteger(Math.round(l[1] * 100)) && Number.isSafeInteger(Math.round(l[2] * 100)) &&
+            l[1] === Math.round(l[1] * 100) / 100 && l[2] === Math.round(l[2] * 100) / 100 &&
+            ((l[1] > 0 && l[2] === 0) || (l[2] > 0 && l[1] === 0))) && journalMatches(lines, task.lines)) {
+        save(guidedPosting(task, lines, createdAt));
+      }
+      continue;
+    }
+    if (!done.m12 || !/^j-[1-9]\d{0,8}$/.test(item.id) || !isMayDate(item.date)) continue;
+    const ref = typeof item.doc?.ref === 'string' ? item.doc.ref.trim() : '';
+    if (item.type === 'RV') {
+      const original = byId.get(item.reverses);
+      const reason = typeof item.reason === 'string' ? item.reason.trim() : '';
+      if (!original || original.mode !== 'practice' || original.reverses || reversed.has(original.id) ||
+          item.date < original.date || !reason || reason.length > 160) continue;
+      save(buildReversal(item.id, original, item.date, reason, createdAt));
+      reversed.add(original.id);
+      references.delete(postingReferenceKey(original));
+    } else if (['SI', 'SR'].includes(item.type) && PARTY[item.party]?.kind === 'c' && ref && ref.length <= 40 &&
+        Number.isSafeInteger(item.pence) && item.pence > 0 && item.pence <= 99999999999) {
+      const j = buildSalesPosting(item.id, item.type, item.party, item.date, ref, item.pence, createdAt);
+      if (references.has(postingReferenceKey(j))) continue;
+      save(j);
+      references.add(postingReferenceKey(j));
+    }
+  }
+  for (const [id, task] of GUIDED_JOURNALS) {
+    if (done[id] && !byId.has(id)) save(guidedPosting(task));
+  }
+  const allocations = Array.isArray(s.allocations) ? s.allocations.filter(a => a && byId.has(a.debit) &&
+    byId.has(a.credit) && Number.isSafeInteger(a.pence) && a.pence > 0 &&
+    isAllocationDate(a.date) && a.date >= '2026-04-01' && a.date <= QUARTER_END)
+    .map(({ debit, credit, date, pence }) => ({ debit, credit, date, pence })) : [];
+  const mayBankMatches = [];
+  if (Array.isArray(s.mayBankMatches)) {
+    for (const id of new Set(s.mayBankMatches)) {
+      if (!isMayBankCredit(byId.get(id))) continue;
+      if (reversed.has(id) || !mayBankMatches.some(match => !reversed.has(match))) mayBankMatches.push(id);
+    }
+  }
+  const inferredDay = TASKS.reduce((day, t) => done[t.id] ? DAYS.indexOf(t.date) : day, 0);
+  const day = Number.isInteger(s.day) && s.day >= 0 && s.day < DAYS.length ? s.day : inferredDay;
+  return { done, journals, allocations, mayBankMatches, campaign, rec: s.rec && typeof s.rec === 'object' ? s.rec : {},
+    day, opened: s.opened && typeof s.opened === 'object' ? s.opened : {},
+    me: profile, updated: typeof s.updated === 'string' ? s.updated : '' };
+}
+let savedSnapshot = null;
+function loadLocal() {
+  try {
+    savedSnapshot = localStorage.getItem(workspaceStorageKey());
+    const saved = JSON.parse(savedSnapshot) || {};
+    if (accountSession) {
+      accountPending = Boolean(saved.accountPending);
+      const cachedVersion = saved.accountVersion;
+      if (Number.isSafeInteger(cachedVersion)) {
+        accountConflict = accountPending && cachedVersion < accountSession.version;
+        accountSession.version = Math.max(cachedVersion, accountSession.version);
+      }
+    }
+    state = readProgress(saved, accountSession ? accountWorkspaceProfile() : saved.me || null);
+  } catch {}
+}
+function writeLocalSnapshot() {
+  try {
+    const snapshot = workspaceSnapshot();
+    localStorage.setItem(workspaceStorageKey(), snapshot);
+    savedSnapshot = snapshot;
+    if (syncMode === 'unsaved') syncMode = 'browser';
+  } catch { syncMode = 'unsaved'; }
+}
+function saveLocal() {
+  state.updated = new Date().toISOString();
+  if (accountSession) accountPending = true;
+  writeLocalSnapshot();
+}
+function changeProgress(change) {
+  const key = workspaceStorageKey();
+  const apply = () => {
+    if (workspaceStorageKey() !== key) return;
+    let changed = false;
+    try { changed = localStorage.getItem(key) !== savedSnapshot; } catch {}
+    if (changed) {
+      loadLocal();
+      draft = null; cursor = null; evening = false; confirmReset = false;
+      alertBox = 'This practice workspace changed in another tab. The latest work is now loaded. Try your action again.';
+      render();
+      return;
+    }
+    change();
+  };
+  if (!navigator.locks) return apply();
+  return navigator.locks.request(key, apply).catch(error => {
+    console.error(error);
+    alertBox = 'The workspace could not be updated. Try again.';
+    render();
+  });
+}
+function savedWork() {
+  const { me, ...work } = state;
+  return work;
+}
 
 /* Account storage, when the page is opened inside Claude */
 let remoteDoc = null, writing = false, dirty = false;
@@ -1206,29 +1423,32 @@ async function initSample() {
 }
 async function initRemote() {
   try {
-    if (!window.claude || !window.claude.use) return;
+    if (accountSession || !window.claude || !window.claude.use) return;
     const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
     if (!db || !user) return;
     const id = await user.id();
     if (!id) return;
     remoteDoc = db.doc('data/users/' + id + '/progress');
     const snap = await remoteDoc.get();
-    const remote = snap.exists ? (snap.data() || {}).done || {} : {};
-    syncMode = 'account';
-    if (count(remote) > count(state.done)) {
-      const sd = snap.data() || {};
-      state = { done: JSON.parse(JSON.stringify(remote)), rec: sd.rec || {}, day: sd.day || 0, opened: sd.opened || {}, me: state.me };
-      saveLocal(); cursor = null; draft = null; evening = false;
-    }
-    else if (count(state.done) > count(remote)) pushRemote();
-    render();
+    await changeProgress(() => {
+      const saved = snap.exists ? snap.data() || {} : {};
+      const remoteCount = count(saved.done);
+      const localCount = count(state.done);
+      syncMode = 'account';
+      if (remoteCount > localCount || (remoteCount === localCount && (saved.updated || '') > (state.updated || ''))) {
+        state = readProgress(saved, state.me);
+        saveLocal(); cursor = null; draft = null; evening = false;
+      } else if (localCount > remoteCount || state.updated > (saved.updated || '')) pushRemote();
+      render();
+    });
   } catch (e) {}
 }
 async function pushRemote() {
+  if (accountSession) return queueAccountSave();
   if (!remoteDoc) return;
   if (writing) { dirty = true; return; }
   writing = true;
-  try { await remoteDoc.set({ done: state.done, rec: state.rec || {}, day: state.day || 0, opened: state.opened || {}, updated: new Date().toISOString() }); } catch (e) { syncMode = 'browser'; }
+  try { await remoteDoc.set(savedWork()); syncMode = 'account'; } catch { if (syncMode !== 'unsaved') syncMode = 'browser'; }
   writing = false;
   if (dirty) { dirty = false; pushRemote(); }
 }
@@ -1470,7 +1690,10 @@ function numericFormHTML(t) {
     <input id="f-${f.k}" data-f="val" data-k="${f.k}" inputmode="decimal" class="${mk === 1 ? 'y' : mk === 0 ? 'n' : ''}" value="${esc(draft.vals[f.k] || '')}">
     <span class="mk ${mk === 1 ? 'y' : mk === 0 ? 'n' : ''}">${mk === 1 ? '✓' : mk === 0 ? '✗' : ''}</span></div>`;
   }).join('');
-  return `<h3>Your working</h3><div class="flds">${rows}</div>${fbHTML()}
+  const bankNote = t.id === 'm03'
+    ? '<p class="quiet">Match and finalize April in <a href="#bank-reconciliation">Bank reconciliation</a>, then return here to check your figures.</p>'
+    : '';
+  return `<h3>Your working</h3>${bankNote}<div class="flds">${rows}</div>${fbHTML()}
   <div class="actions"><button class="btn primary" data-act="check">Check my figures</button></div>
   ${helpBarHTML(t)}`;
 }
@@ -1483,16 +1706,26 @@ function doneHTML(t, i) {
   const rec = state.done[t.id], L = ledgerAt(i);
   let h = `<div class="fb good">${rec.r ? 'Completed after viewing the answer.' : rec.n === 1 ? (rec.h ? 'Right first time, with help.' : 'Right first time.') : 'Right on attempt ' + rec.n + '.'}</div>`;
   if (t.kind === 'journal') {
+    const posted = state.journals.find(j => j.id === t.id);
     h += '<div class="scroll"><table><thead><tr><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>' +
-      t.lines.map(l => `<tr><td class="${l[2] ? 'cr' : ''}"><span class="code">${l[0]}</span> ${esc(ACC[l[0]].name)}</td><td class="num">${money(l[1])}</td><td class="num">${money(l[2])}</td></tr>`).join('') + '</tbody></table></div>';
+      posted.lines.map(l => `<tr><td class="${l[2] ? 'cr' : ''}"><span class="code">${l[0]}</span> ${esc(ACC[l[0]].name)}</td><td class="num">${money(l[1])}</td><td class="num">${money(l[2])}</td></tr>`).join('') + '</tbody></table></div>';
   } else if (t.kind === 'numeric') {
     h += '<div class="flds">' + t.fields.map(f => `<div class="fld ${f.total ? 'total' : ''}"><span>${esc(f.label)}</span><span class="num">${fieldShow(f, f.a(L.m, L))}</span><span></span></div>`).join('') + '</div>';
   } else {
     h += '<div class="opts">' + t.options.filter(o => o.ok).map(o => `<div class="opt right"><span>${esc(o.t)}</span></div>`).join('') + '</div>';
   }
   h += `<div class="why"><span class="lab">Why</span><p>${esc(whyText(t, i))}</p></div>`;
+  if (t.id === 'm12') h += '<div class="actions"><a class="btn" href="#journey">Continue to the company journey</a></div>';
   const last = i === TASKS.length - 1, endOfLevel = last || TASKS[i + 1].level !== t.level;
   if (endOfLevel) h += `<div class="fb hint"><b>Level ${t.level} complete.</b> ${last ? 'You have closed April and advised the board.' : 'You move up to ' + esc(LEVELS[t.level].role) + '. Next: ' + esc(LEVELS[t.level].blurb)}</div>`;
+  if (t.kind === 'journal' && t.party && ['SC', 'SR', 'PC', 'PP'].includes(txInfo(t).type)) {
+    const p = PARTY[t.party];
+    h += `<div class="actions"><a class="btn small" href="#record-${p.code.toLowerCase()}">Allocate this ${t.inv || txInfo(t).type === 'PC' ? 'credit note' : 'payment'}</a></div>`;
+  }
+  if (t.kind === 'journal' && t.party) {
+    const contact = PARTY[t.party];
+    h += `<p class="quiet"><a href="#record-${contact.code.toLowerCase()}">Open ${esc(contact.name)}'s account</a> to review the open items and allocate any payments or credits.</p>`;
+  }
   h += askHTML(t);
   h += `<div class="actions"><button class="btn primary" data-act="next">${last ? 'See your results' : 'Next task'}</button></div>`;
   return h;
@@ -1504,7 +1737,7 @@ function finishedHTML() {
   <div class="tile"><b>${gbp(L.m.np, 0)}</b><span>April profit before tax</span></div><div class="tile"><b>${gbp(L.m.bank, 0)}</b><span>bank balance at 30 April</span></div></div>
   <div class="sheet prose"><p>You posted 28 source documents, reconciled the bank, made the month end adjustments, built both statements from the trial balance, analysed them and advised the directors.</p>
   <p>Open All tasks to go back over anything, especially tasks where you needed the answer shown. Progress has the list of skills this month covered.</p>
-  <div class="actions"><a class="btn" href="#all-tasks">All tasks</a><a class="btn" href="#profit-and-loss">Profit and loss</a><a class="btn" href="#progress">Progress</a></div></div>`;
+  <div class="actions"><a class="btn primary" href="#journey">Continue to May</a><a class="btn" href="#all-tasks">All tasks</a><a class="btn" href="#profit-and-loss">Profit and loss</a><a class="btn" href="#progress">Progress</a></div></div>`;
 }
 function dayQueueHTML(cur, over) {
   const bf = broughtFwd(), td = dayTasks(today());
@@ -1548,7 +1781,7 @@ function howHTML() {
       <li><b>Which accounts are involved</b> narrows it down for you.</li>
       <li><b>Show the answer</b> gives you the entry. Using it is recorded, but it is not a failure. Reading a worked answer and understanding why is how most people learn this.</li>
     </ul>
-    <p>There is also a chat on each task where you can ask why an entry is what it is, and argue with the answer if it does not make sense to you.</p>
+    ${askState === 'ready' ? '<p>You can also ask a question about each task in the chat below the hints.</p>' : ''}
 
     <h2>Finding your way around</h2>
     <p class="desktop-nav-guide">The left side has two panes. The lower one lists the modules, which are the parts of the finance system. The upper one lists the pages inside whichever module you are in.</p>
@@ -1571,16 +1804,16 @@ function howHTML() {
   <span class="quiet">${fresh ? 'You can come back to this page at any time under Company.' : 'This page stays under Company if you need it again.'}</span></div></div>`;
 }
 function welcomeHTML() {
-  return `<div class="head"><div><div class="meta"><span class="chip">Before you start</span></div>
-  <h1>Welcome to ${esc(US)}</h1></div></div>
-  <div class="sheet daybrief">
-    <p class="brief">This is a practice company. Nothing here is real, and nothing you do can break anything. You will work in its finance team for a simulated month: posting documents, reconciling the bank, closing April and then explaining the figures to the directors.</p>
-    <p class="brief">Enter your first name to start. The site owner records when a browser opens the trial and sees your first name after you choose <b>Start working</b>.</p>
-    <div class="namerow"><input id="nm" data-f="nm" maxlength="40" autocomplete="given-name" placeholder="Your first name" value="${esc(nameBox)}" aria-label="Your first name">
-    <button class="btn primary" data-act="setname">Start working</button></div>
-    <p class="brief welcome-note" style="margin-top:14px">Your practice work stays in your own copy. Other visitors cannot see your name, work, or feedback.</p>
-    <p class="brief welcome-note">New to this? <a href="#how">Read how it works first</a>. It takes five minutes.</p>
-  </div>`;
+  return title('Welcome to ' + esc(US), 'Run the finance desk of a fictional UK wholesaler from its first bank posting to a recommendation to the directors.') +
+    `<section class="sheet prose"><h2>Start your company on Day 1</h2>
+      <p>Start with empty books and your first bank advice. Work through bookkeeping, purchasing, stock, payroll, the month-end close, and the VAT quarter in one company.</p>
+      <div class="actions"><a class="btn primary" href="#account" data-act="account-register-link">Create account</a><a class="btn" href="#account" data-act="account-signin-link">Sign in</a><a class="btn ghost" href="#how">How it works</a></div>
+    </section>
+    <section class="sheet prose"><h2>Try it in this browser</h2>
+      <p>Guest practice uses browser storage. The trial records opens and the first name you enter.</p>
+      <div class="namerow"><input id="nm" data-f="nm" maxlength="40" autocomplete="given-name" placeholder="Your first name" value="${esc(nameBox)}" aria-label="Your first name">
+      <button class="btn" data-act="setname">Start working</button></div>
+    </section>`;
 }
 function feedbackHTML() {
   const [status, message] = fbMsg || [], busy = status === 'busy';
@@ -1673,61 +1906,73 @@ function allTasksHTML() {
     `<div class="sheet"><div class="scroll"><table class="tasklist"><thead><tr><th>No.</th><th>Date</th><th>Task</th><th>Type</th><th>Status</th></tr></thead><tbody>${h}</tbody></table></div></div>`;
 }
 function daybookHTML() {
-  const cur = curIdx(); let h = '';
-  TASKS.slice(0, cur).filter(t => t.kind === 'journal').forEach(t => {
-    h += `<tr class="grp"><td colspan="2">${shortDate(t.date)} · ${esc(t.doc.ref || t.doc.kind)} · ${esc(t.title)}</td><td></td><td></td></tr>` +
+  let h = '';
+  postedJournals().forEach(t => {
+    h += `<tr class="grp"><td colspan="2">${shortDate(t.date)} · ${journalLink(t)} · ${esc(t.doc.ref || t.doc.kind)} · ${esc(t.title)}</td><td></td><td></td></tr>` +
       t.lines.map(l => `<tr><td class="code">${l[0]}</td><td class="${l[2] ? 'cr' : ''}">${esc(ACC[l[0]].name)}</td><td class="num">${money(l[1])}</td><td class="num">${money(l[2])}</td></tr>`).join('');
   });
   return title('Journals', 'Every journal you have posted, in date order.', 'kestrel-lane-journals') + (h ? `<div class="sheet"><div class="scroll"><table><thead><tr><th>Code</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${h}</tbody></table></div></div>` : empty);
 }
 function ledgerHTML() {
-  const L = ledgerAt(curIdx());
+  const L = currentLedger();
   if (!L.lines.length) return title('Nominal ledger') + empty;
   const used = ACCOUNTS.filter(a => L.lines.some(l => l.code === a[0]));
   if (!used.some(a => a[0] === ledgerAcc)) ledgerAcc = used[0][0];
   let bal = 0;
-  const rows = L.lines.filter(l => l.code === ledgerAcc).map(l => { bal += l.dr - l.cr; return `<tr><td>${shortDate(l.date)}</td><td>${esc(l.ref)}</td><td>${esc(l.desc)}</td><td class="num">${money(l.dr)}</td><td class="num">${money(l.cr)}</td><td class="num">${gbp(Math.abs(bal)).replace('£', '')} ${bal >= 0 ? 'Dr' : 'Cr'}</td></tr>`; }).join('');
-  const a = ACC[ledgerAcc], act = L.bal(ledgerAcc), budg = BUDGET[ledgerAcc];
+  const rows = L.lines.filter(l => l.code === ledgerAcc).map(l => { bal += l.dr - l.cr; return `<tr><td>${shortDate(l.date)}</td><td><a href="#journal-${l.task}">${esc(l.ref)}</a></td><td>${esc(l.desc)}</td><td class="num">${money(l.dr)}</td><td class="num">${money(l.cr)}</td><td class="num">${gbp(Math.abs(bal)).replace('£', '')} ${bal >= 0 ? 'Dr' : 'Cr'}</td></tr>`; }).join('');
+  const a = ACC[ledgerAcc], act = currentLedger(APRIL_END).bal(ledgerAcc), budg = BUDGET[ledgerAcc];
   const signed = ['INC'].includes(a.group) ? -act : act;
   const varc = budg == null ? null : (['INC'].includes(a.group) ? signed - budg : budg - signed);
+  const yearToDate = (a.group === 'INC' ? -1 : 1) * L.bal(ledgerAcc);
   const card = `<div class="sheet"><div class="panel-head"><h2>${esc(a.code)} ${esc(a.name)}</h2><span class="quiet">${esc(GROUPS[a.group])}</span></div>
     <div class="scroll"><table><thead><tr><th>Period</th><th class="num">Actual</th><th class="num">Budget</th><th class="num">Variance</th><th>Result</th></tr></thead>
     <tbody><tr><td>April 2026</td><td class="num">${money(signed) || '0.00'}</td><td class="num">${budg == null ? '' : money(budg)}</td>
     <td class="num">${varc == null ? '' : money(Math.abs(varc))}</td><td>${varc == null ? 'No budget set' : Math.abs(varc) < 0.005 ? 'On budget' : varc > 0 ? 'Favourable' : 'Adverse'}</td></tr>
-    <tr class="tot"><td>Year to date</td><td class="num">${money(signed) || '0.00'}</td><td class="num">${budg == null ? '' : money(budg)}</td>
-    <td class="num">${varc == null ? '' : money(Math.abs(varc))}</td><td></td></tr></tbody></table></div></div>`;
+    <tr class="tot"><td>Year to date</td><td class="num">${money(yearToDate) || '0.00'}</td><td></td><td></td><td></td></tr></tbody></table></div></div>`;
   return title('Nominal record', 'Pick an account to see its budget, its actual for the month and every entry behind the figure.', 'kestrel-lane-nominal-ledger') +
     card + `<div class="sheet"><div class="jform" style="max-width:420px"><label class="lab" for="ledger-acc">Account</label><select id="ledger-acc" data-f="ledger">${used.map(a => `<option value="${a[0]}"${a[0] === ledgerAcc ? ' selected' : ''}>${a[0]} ${esc(a[1])}</option>`).join('')}</select></div>
     <div class="scroll"><table><thead><tr><th>Date</th><th>Ref</th><th>Details</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 function trialBalanceHTML() {
-  const L = ledgerAt(curIdx());
+  const L = currentLedger();
   if (!L.lines.length) return title('Trial balance') + empty;
   let dr = 0, cr = 0;
   const rows = ACCOUNTS.map(a => { const b = L.bal(a[0]); if (Math.abs(b) < 0.005) return ''; if (b > 0) dr += b; else cr -= b; return `<tr><td class="code">${a[0]}</td><td>${esc(a[1])}</td><td class="num">${b > 0 ? money(b) : ''}</td><td class="num">${b < 0 ? money(-b) : ''}</td></tr>`; }).join('');
-  return title('Trial balance', 'Every account balance in two columns. If the totals agree, every debit has had a matching credit.', 'kestrel-lane-trial-balance') +
+  return title('Trial balance', `Posted balances through ${shortDate(reportDate())} 2026. Use the nominal ledger to see the entries behind each balance.`, 'kestrel-lane-trial-balance') +
     `<div class="sheet"><div class="scroll"><table><thead><tr><th>Code</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${rows}<tr class="tot"><td></td><td>Totals</td><td class="num">${money(dr)}</td><td class="num">${money(cr)}</td></tr></tbody></table></div></div>`;
 }
 const row = (label, v, cls = '', neg = false) => `<tr class="${cls}"><td>${label}</td><td class="num">${neg && v ? '(' + money(v) + ')' : money(v) || '0.00'}</td></tr>`;
+const REPORT_MONTHS = {
+  '2026-04': { from: '2026-04-01', to: APRIL_END, label: 'April 2026' },
+  '2026-05': { from: MAY_START, to: MAY_END, label: 'May 2026' },
+  '2026-06': { from: '2026-06-01', to: QUARTER_END, label: 'June 2026' },
+};
+let reportMonth = '';
 function statementsHTML(which) {
-  const L = ledgerAt(curIdx()), m = L.m;
-  const lock = what => `<div class="locked-note">The ${what} appears here after you have prepared it yourself from the trial balance in Level 2.</div>`;
-  let pl = lock('profit and loss account'), bs = lock('balance sheet');
-  if (state.done.m11) {
-    const oh = ACCOUNTS.filter(a => a[2] === 'OH' && Math.abs(L.bal(a[0])) > 0.005).map(a => row(esc(a[1]), L.bal(a[0]))).join('');
-    pl = `<div class="scroll"><table><tbody>${row('Sales', m.sales, 'sub')}<tr class="grp"><td colspan="2">Cost of sales</td></tr>${row('Purchases', m.purchases)}${row('Less: closing stock', m.closingStock, '', true)}${row('Cost of sales', m.cos, 'sub', true)}${row('Gross profit', m.gp, 'tot')}
-    <tr class="grp"><td colspan="2">Overheads</td></tr>${oh}${row('Total overheads', m.overheads, 'sub', true)}${row('Operating profit', m.opProfit, 'sub')}${row('Loan interest', m.interest, '', true)}${row('Net profit before tax', m.np, 'tot')}</tbody></table></div>`;
-  }
-  if (state.done.m12) {
-    bs = `<div class="scroll"><table><tbody><tr class="grp"><td colspan="2">Fixed assets</td></tr>${row('Motor vehicles, net book value', L.bal('0050') + L.bal('0051'))}${row('Office equipment, net book value', L.bal('0030') + L.bal('0031'))}${row('', m.fa, 'sub')}
-    <tr class="grp"><td colspan="2">Current assets</td></tr>${row('Stock', m.stock)}${row('Trade debtors', m.debtors)}${row('Prepayments', m.prepay)}${row('VAT recoverable', m.vatRecoverable)}${row('Bank', m.bank)}${row('Petty cash', m.petty)}${row('', m.ca, 'sub')}
-    <tr class="grp"><td colspan="2">Current liabilities</td></tr>${row('Trade creditors', m.creditors, '', true)}${row('Accruals', m.accruals, '', true)}${row('PAYE and NI payable', m.paye, '', true)}${row('', m.cl, 'sub', true)}
-    ${row('Net current assets', m.nca, 'sub')}${row('Bank loan', m.loan, '', true)}${row('Net assets', m.netAssets, 'tot')}
-    <tr class="grp"><td colspan="2">Capital and reserves</td></tr>${row('Share capital', m.shareCap)}${row('Profit for the month', m.np)}${row('', m.equity, 'tot')}</tbody></table></div>`;
-  }
-  return which === 'pl'
-    ? title('Profit and loss', 'Month ended 30 April 2026. Unaudited management accounts for a fictional company. Corporation tax is left out of this first month.', 'kestrel-lane-profit-and-loss') + `<div class="sheet narrow">${pl}</div>`
-    : title('Balance sheet', 'At 30 April 2026. Unaudited management accounts for a fictional company.', 'kestrel-lane-balance-sheet') + `<div class="sheet narrow">${bs}</div>`;
+  const periodKey = reportMonth || Object.keys(REPORT_MONTHS).filter(month => reportDate().slice(0, 7) >= month).at(-1) || '2026-04';
+  const period = REPORT_MONTHS[periodKey];
+  const L = which === 'pl' ? caseRange(period.from, period.to) : caseLedger(period.to);
+  const m = L.m;
+  const accountRows = (group, sign) => ACCOUNTS.filter(a => a[2] === group && !['2200', '2201'].includes(a[0]) && Math.abs(L.bal(a[0])) >= .005)
+    .map(a => row(`<a href="#nominal-${a[0]}">${esc(a[1])}</a>`, sign * L.bal(a[0]))).join('');
+  const options = Object.entries(REPORT_MONTHS).map(([month, detail]) =>
+    `<option value="${month}"${month === periodKey ? ' selected' : ''}>${detail.label}</option>`).join('');
+  const selector = `<div class="actions"><label for="statement-month">Reporting month</label><select id="statement-month" data-f="statement-month">${options}</select></div>`;
+  const group = text => `<tr class="grp"><td colspan="2">${text}</td></tr>`;
+  const pl = accountRows('INC', -1) + row('Revenue', m.sales, 'sub') + group('Cost of sales') +
+    accountRows('COS', 1) + row('Cost of sales', m.cos, 'sub') + row('Gross profit', m.gp, 'tot') +
+    group('Overheads') + accountRows('OH', 1) + row('Total overheads', m.overheads, 'sub') +
+    row('Operating profit', m.opProfit, 'sub') + accountRows('INT', 1) + row('Profit before tax', m.np, 'tot');
+  const bs = group('Fixed assets') + accountRows('FA', 1) + row('Net fixed assets', m.fa, 'sub') +
+    group('Current assets') + accountRows('CA', 1) + (m.vatRecoverable > 0 ? row('VAT recoverable', m.vatRecoverable) : '') +
+    row('Total current assets', m.ca, 'sub') + group('Current liabilities') + accountRows('CL', -1) +
+    (m.vatRecoverable < 0 ? row('VAT payable', -m.vatRecoverable) : '') + row('Total current liabilities', m.cl, 'sub') +
+    row('Net current assets', m.nca, 'sub') + accountRows('LTL', -1) + row('Net assets', m.netAssets, 'tot') +
+    group('Capital and reserves') + accountRows('EQ', -1) + row('Profit to date', m.np) + row('Total equity', m.equity, 'tot');
+  return title(which === 'pl' ? 'Profit and loss' : 'Balance sheet',
+    `${period.label} · Fictional company management accounts, updated from posted case journals.`) +
+    `<div class="sheet narrow">${selector}
+    ${L.lines.length ? `<div class="scroll"><table><tbody>${which === 'pl' ? pl : bs}</tbody></table></div>` : empty}</div>`;
 }
 function partiesHTML(which) {
   const kind = which === 'c' ? 'c' : 's', code = kind === 'c' ? '1100' : '2100', sign = kind === 'c' ? 1 : -1;
@@ -1796,7 +2041,6 @@ function progressHTML() {
 
 /* ---------- transactions, Sage style ---------- */
 function txInfo(t) {
-  const has = c => t.lines.some(l => l[0] === c);
   const dr = c => t.lines.some(l => l[0] === c && l[1]), cr = c => t.lines.some(l => l[0] === c && l[2]);
   const amt = (c, side) => t.lines.reduce((s2, l) => s2 + (l[0] === c ? (side === 'dr' ? l[1] : l[2]) : 0), 0);
   let type = 'JD';
@@ -1815,9 +2059,9 @@ function txInfo(t) {
   const tc = Math.abs(vat) > 0.004 ? 'T1' : exempt ? 'T2' : 'T9';
   const p = t.party ? PARTY[t.party] : null;
   const main = t.lines.find(l => !['2200', '2201', '1100', '2100'].includes(l[0])) || t.lines[0];
-  return { type, net, vat: Math.abs(vat), tc, ac: p ? p.code : main[0], party: p || null };
+  return { type: t.type || type, net, vat: Math.abs(vat), tc, ac: p ? p.code : main[0], party: p || null };
 }
-const onStatement = taskId => BANK_STATEMENT.length && (state.rec || {})[taskId];
+const onStatement = taskId => recCalc().lines.some(line => line.task === taskId && line.status === 'matched');
 
 /* ---------- accounting screens ---------- */
 function partyBalances(L, code, sign) {
@@ -1825,7 +2069,8 @@ function partyBalances(L, code, sign) {
   return names.map(n => [n, sign * L.party(n)]).filter(r => Math.abs(r[1]) > 0.005);
 }
 function dashboardHTML() {
-  const cur = curIdx(), L = ledgerAt(cur), m = L.m, t = TASKS[cur];
+  const cur = curIdx(), L = currentLedger(), m = L.m, t = TASKS[cur];
+  const april = currentLedger(APRIL_END).m;
   const debt = partyBalances(L, '1100', 1), cred = partyBalances(L, '2100', -1);
   const bars = (rows, cls) => { const mx = Math.max(1, ...rows.map(r => r[1])); return rows.length ? rows.map(r => `<div class="hb"><span>${esc(r[0])}</span><div class="track"><i class="${cls}" style="width:${Math.max(2, r[1] / mx * 100)}%"></i></div><b class="num">${gbp(r[1], 0)}</b></div>`).join('') : '<p class="quiet">Nothing outstanding.</p>'; };
   const bankLines = L.lines.filter(l => l.code === '1200').slice(-6).reverse().map(l => `<tr><td>${shortDate(l.date)}</td><td>${esc(l.desc)}</td><td class="num ${l.cr ? 'neg' : ''}">${l.dr ? money(l.dr) : '(' + money(l.cr) + ')'}</td></tr>`).join('');
@@ -1839,7 +2084,7 @@ function dashboardHTML() {
     <a class="tile" href="#customers"><span>Owed by customers</span><b>${gbp(m.debtors, 0)}</b><small>${debt.length} account${debt.length === 1 ? '' : 's'} outstanding</small></a>
     <a class="tile" href="#suppliers"><span>Owed to suppliers</span><b>${gbp(m.creditors, 0)}</b><small>${cred.length} account${cred.length === 1 ? '' : 's'} to pay</small></a>
     <a class="tile" href="#vat-return"><span>${vat >= 0 ? 'VAT to reclaim' : 'VAT to pay'}</span><b>${gbp(Math.abs(vat), 0)}</b><small>Output ${gbp(m.outputVat, 0)}, input ${gbp(m.inputVat, 0)}</small></a>
-    <a class="tile" href="#trial-balance"><span>Sales this month</span><b>${gbp(m.sales, 0)}</b><small>Net of VAT</small></a>
+    <a class="tile" href="#trial-balance"><span>April sales</span><b>${gbp(april.sales, 0)}</b><small>Net of VAT</small></a>
   </div>
   ${next}
   <div class="grid2">
@@ -1850,29 +2095,32 @@ function dashboardHTML() {
   </div>`;
 }
 function bankHTML() {
-  const L = ledgerAt(curIdx());
+  const L = currentLedger();
   const acct = (code, name) => {
     let bal = 0;
-    const rows = L.lines.filter(l => l.code === code).map(l => { bal += l.dr - l.cr; return `<tr><td>${shortDate(l.date)}</td><td>${esc(l.ref)}</td><td>${esc(l.desc)}</td><td class="num">${money(l.dr)}</td><td class="num">${money(l.cr)}</td><td class="num">${gbp(bal).replace('£', '')}</td></tr>`; }).join('');
+    const rows = L.lines.filter(l => l.code === code).map(l => { bal += l.dr - l.cr; return `<tr><td>${shortDate(l.date)}</td><td><a href="#journal-${l.task}">${esc(l.ref)}</a></td><td>${esc(l.desc)}</td><td class="num">${money(l.dr)}</td><td class="num">${money(l.cr)}</td><td class="num">${gbp(bal).replace('£', '')}</td></tr>`; }).join('');
     return `<div class="sheet"><div class="panel-head"><h2>${name}</h2><b class="num big">${gbp(bal)}</b></div>${rows ? `<div class="scroll"><table><thead><tr><th>Date</th><th>Ref</th><th>Details</th><th class="num">Money in</th><th class="num">Money out</th><th class="num">Balance</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="quiet">No entries yet.</p>'}</div>`;
   };
-  return title('Bank accounts', 'The cash book. These are the balances in your books. The reconciliation screen compares them with the bank statement.', 'kestrel-lane-bank') + acct('1200', '1200 Bank current account') + acct('1230', '1230 Petty cash');
+  return title('Bank accounts', 'The cash book. These are the balances in your books. Use April reconciliation to close the month or the May statement sample to practise matching a receipt.', 'kestrel-lane-bank') + acct('1200', '1200 Bank current account') + acct('1230', '1230 Petty cash');
 }
 function chartHTML() {
-  const L = ledgerAt(curIdx()); let h = '', g = '';
+  const L = currentLedger(); let h = '', g = '';
   ACCOUNTS.forEach(a => { if (a[2] !== g) { g = a[2]; h += `<tr class="grp"><td colspan="4">${esc(GROUPS[g])}</td></tr>`; } const b = L.bal(a[0]); h += `<tr><td class="code">${a[0]}</td><td>${esc(a[1])}</td><td class="num">${b > 0.005 ? money(b) : ''}</td><td class="num">${b < -0.005 ? money(-b) : ''}</td></tr>`; });
   return title('Chart of accounts', 'Every nominal code the company uses, grouped the way the statements are built, with its current balance.', 'kestrel-lane-chart-of-accounts') +
     `<div class="sheet"><div class="scroll"><table><thead><tr><th>Code</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${h}</tbody></table></div></div>`;
 }
 function vatHTML() {
-  if (!state.done.m09) return title('VAT return') + '<div class="locked-note">The VAT return appears here after you have worked out the April VAT position yourself in Level 2.</div>';
-  const cur = curIdx(), L = ledgerAt(cur), m = L.m;
-  let box7 = 0;
-  TASKS.slice(0, cur).filter(t => t.kind === 'journal' && t.lines.some(l => l[0] === '2201')).forEach(t => t.lines.forEach(l => { if (!['2201', '1200', '1230', '2100'].includes(l[0])) box7 += l[1] - l[2]; }));
-  const b = (n, label, v) => `<tr><td class="code">Box ${n}</td><td>${label}</td><td class="num">${gbp(v)}</td></tr>`;
-  return title('VAT return', 'Position at 30 April 2026. A real return covers a full quarter and is sent through Making Tax Digital software.', 'kestrel-lane-vat-return') +
-    `<div class="sheet narrow"><div class="scroll"><table><tbody>${b(1, 'VAT due on sales and other outputs', m.outputVat)}${b(2, 'VAT due on acquisitions from the EU (Northern Ireland only)', 0)}${b(3, 'Total VAT due', m.outputVat)}${b(4, 'VAT reclaimed on purchases and other inputs', m.inputVat)}
-    <tr class="tot"><td class="code">Box 5</td><td>${m.vatRecoverable >= 0 ? 'Net VAT to reclaim from HMRC' : 'Net VAT to pay to HMRC'}</td><td class="num">${gbp(Math.abs(m.vatRecoverable))}</td></tr>${b(6, 'Total sales excluding VAT', m.sales)}${b(7, 'Total purchases excluding VAT', box7)}</tbody></table></div></div>`;
+  const boxes = campaignVatBoxes();
+  const labels = ['VAT due on sales', 'VAT on Northern Ireland acquisitions from EU member states', 'Total VAT due', 'VAT reclaimed on purchases',
+    boxes[2] >= boxes[3] ? 'Net VAT payable' : 'Net VAT recoverable', 'Sales excluding VAT', 'Purchases excluding VAT',
+    'Northern Ireland supplies to EU member states excluding VAT', 'Northern Ireland acquisitions from EU member states excluding VAT'];
+  const rows = boxes.map((value, index) => `<tr${index === 4 ? ' class="tot"' : ''}><td class="code">Box ${index + 1}</td><td>${labels[index]}</td><td class="num">${gbp(value)}</td></tr>`).join('');
+  const details = campaignVatDetails().map(line => `<tr><td>${shortDate(line.date)}</td><td><a href="#journal-${line.id}">${esc(line.ref)}</a></td><td>${esc(line.code)}</td>
+    <td>${line.side === 'sale' ? 'Sale' : 'Purchase'}</td><td class="num">${gbp(line.net)}</td><td class="num">${gbp(line.vat)}</td></tr>`).join('');
+  return title('VAT return', 'April to June 2026 · Simulated return from posted case journals.') +
+    `<div class="sheet narrow"><div class="scroll"><table><tbody>${rows}</tbody></table></div></div>
+    <section class="sheet"><h2>VAT transaction detail</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Evidence</th><th>Code</th><th>Side</th><th class="num">Net</th><th class="num">VAT</th></tr></thead>
+    <tbody>${details || '<tr><td colspan="6">VAT transactions appear when documents are posted.</td></tr>'}</tbody></table></div></section>`;
 }
 
 function csvCell(txt) {
@@ -1906,69 +2154,341 @@ async function downloadCSV(name) {
 function filterRow(ph) {
   return `<div class="filter"><label for="flt">Search</label><input id="flt" data-f="filter" value="${esc(listFilter)}" placeholder="${esc(ph)}" autocomplete="off">${listFilter ? '<button class="btn small ghost" data-act="flt-clear">Clear</button>' : ''}</div>`;
 }
+function journalLink(j) {
+  return `<a href="#journal-${j.id}">J-${j.id.replace(/^j-/, '').toUpperCase()}</a>`;
+}
 function auditHTML() {
-  const cur = curIdx(), done = TASKS.slice(0, cur).filter(t => t.kind === 'journal');
-  const f = listFilter.toLowerCase();
-  let n = 0;
-  const rows = done.map(t => {
-    n++;
-    const x = txInfo(t), rec = onStatement(t.id);
-    const hay = (n + ' ' + x.type + ' ' + x.ac + ' ' + (t.doc.ref || '') + ' ' + t.title).toLowerCase();
-    if (f && !hay.includes(f)) return '';
-    return `<tr><td class="code">${n}</td><td><span class="tt">${x.type}</span></td><td class="code">${esc(x.ac)}</td><td>${shortDate(t.date)}</td>
-      <td class="code">${esc(t.doc.ref || '')}</td><td>${esc(t.title)}</td><td class="num">${money(x.net)}</td><td class="num">${money(x.vat)}</td>
-      <td class="code">${x.tc}</td><td>${t.lines.some(l => l[0] === '1200') ? (rec ? 'Yes' : 'No') : '-'}</td></tr>`;
+  const filter = listFilter.toLowerCase();
+  const rows = postedJournals().map(j => {
+    const { type, ac, tc, vat } = txInfo(j);
+    const ref = j.doc.ref || j.doc.kind;
+    const label = 'J-' + j.id.replace(/^j-/, '').toUpperCase();
+    const text = [label, type, ac, ref, j.title, j.party || ''].join(' ').toLowerCase();
+    if (!text.includes(filter)) return '';
+    const gross = j.lines.reduce((sum, line) => sum + Math.round(line[1] * 100), 0) / 100;
+    const bank = j.lines.some(line => line[0] === '1200');
+    let matched = '—';
+    if (bank && j.date <= APRIL_END) matched = onStatement(j.id) ? 'Matched' : 'Unmatched';
+    if (bank && j.mode === 'campaign') {
+      const mayChecked = j.date <= MAY_END && state.campaign['may-close'];
+      const juneChecked = state.campaign['supplier-bank-match']?.journalId === j.id;
+      matched = mayChecked || juneChecked ? 'Matched' : 'Pending';
+    }
+    if (bank && j.date > APRIL_END && state.mayBankMatches.includes(j.id)) {
+      matched = state.journals.some(entry => entry.reverses === j.id) ? 'Match reversed' : 'Matched';
+    }
+    return `<tr><td class="code">${journalLink(j)}</td><td><span class="tt">${type}</span></td><td class="code">${esc(ac)}</td><td>${shortDate(j.date)}</td>
+      <td class="code">${esc(ref)}</td><td>${esc(j.title)}</td><td class="num">${money(gross)}</td><td class="num">${money(vat)}</td>
+      <td class="code">${tc}</td><td>${matched}</td></tr>`;
   }).join('');
-  return title('Audit trail', 'Every transaction you have posted, numbered in the order it went in, with its Sage transaction type, tax code and whether it has been matched to the bank statement.', 'kestrel-lane-audit-trail') +
-    `<div class="sheet">${filterRow('Type, account, reference or details')}
-    <div class="scroll"><table><thead><tr><th>No</th><th>Type</th><th>A/C</th><th>Date</th><th>Ref</th><th>Details</th><th class="num">Net</th><th class="num">Tax</th><th>T/C</th><th>Bank rec</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="10" class="quiet">Nothing matches that search.</td></tr>'}</tbody></table></div>
-    <p class="quiet">Types: SI sales invoice, SC sales credit, SR sales receipt, PI purchase invoice, PC purchase credit, PP purchase payment, BP bank payment, BR bank receipt, CP cash payment, JD journal. Tax codes: ${TAX_CODES.map(c => c[0] + ' ' + c[1].toLowerCase()).join(', ')}.</p></div>`;
+  return title('Audit trail', 'Select a journal to see its debits and credits, source reference, posting time and any linked reversal.', 'kestrel-lane-audit-trail') +
+    `<div class="sheet">${filterRow('Journal, type, contact, reference or details')}
+    <div class="scroll"><table><thead><tr><th>Journal</th><th>Type</th><th>A/C</th><th>Date</th><th>Ref</th><th>Details</th><th class="num">Total debits</th><th class="num">VAT</th><th>T/C</th><th>Bank match</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="10" class="quiet">Nothing matches that search.</td></tr>'}</tbody></table></div></div>`;
 }
-function openItems(code, sign) {
-  const cur = curIdx(), L = ledgerAt(cur), out = {};
-  TASKS.slice(0, cur).forEach(t => {
-    if (t.kind !== 'journal' || !t.party) return;
-    const amt = t.lines.reduce((s2, l) => s2 + (l[0] === code ? (l[1] - l[2]) * sign : 0), 0);
-    if (!amt) return;
-    (out[t.party] = out[t.party] || []).push({ date: t.date, ref: t.doc.ref || '', desc: t.title, amt, type: txInfo(t).type });
-  });
-  return out;
+
+function postingReferenceKey(j) {
+  return JSON.stringify([j.type, j.party, j.doc.ref.toLowerCase()]);
 }
+function nextJournalId() {
+  const latest = state.journals.reduce((max, j) => j.mode === 'practice' ? Math.max(max, Number(j.id.slice(2))) : max, 0);
+  return 'j-' + (latest + 1);
+}
+function journalDetailHTML() {
+  const j = state.journals.find(item => item.id === journalId);
+  if (!j) return title('Journal unavailable') + '<div class="locked-note"><a href="#audit-trail">Return to the audit trail</a>.</div>';
+  const original = j.reverses && state.journals.find(item => item.id === j.reverses);
+  const reversal = state.journals.find(item => item.reverses === j.id);
+  const customer = PARTY[j.party];
+  const signedBy = j.mode === 'campaign' ? 'Learner · ' + (campaignById.get(j.stepId)?.role || 'Company journey') : j.mode === 'practice' ? 'Learner · May practice' : 'Learner · guided April';
+  const postedAt = j.createdAt ? new Date(j.createdAt).toLocaleString('en-GB') : 'Carried forward from earlier progress';
+  const debit = j.lines.reduce((sum, line) => sum + Math.round(line[1] * 100), 0) / 100;
+  const rows = j.lines.map(([code, dr, cr]) => `<tr><td class="code">${code}</td><td>${esc(ACC[code].name)}</td><td class="num">${money(dr)}</td><td class="num">${money(cr)}</td></tr>`).join('');
+  const canReverse = j.mode === 'practice' && !j.reverses && !reversal;
+  return title(esc(j.title), fmtDate(j.date)) + `
+    <div class="sheet">
+      <div class="scroll"><table><tbody>
+        <tr><td>Journal</td><td class="code">${journalLink(j)}</td></tr>
+        <tr><td>Source reference</td><td class="code">${esc(j.doc.ref || j.doc.kind)}</td></tr>
+        ${customer ? `<tr><td>Contact</td><td><a href="#record-${customer.code.toLowerCase()}">${esc(customer.name)}</a></td></tr>` : ''}
+        <tr><td>Posted by</td><td>${signedBy}</td></tr>
+        <tr><td>Recorded at</td><td>${esc(postedAt)}</td></tr>
+        ${original ? `<tr><td>Reverses</td><td>${journalLink(original)}</td></tr><tr><td>Reason</td><td>${esc(j.reason)}</td></tr>` : ''}
+        ${reversal ? `<tr><td>Reversed by</td><td>${journalLink(reversal)}</td></tr>` : ''}
+      </tbody></table></div>
+      <div class="scroll"><table><thead><tr><th>Code</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead>
+        <tbody>${rows}<tr class="tot"><td></td><td>Totals</td><td class="num">${money(debit)}</td><td class="num">${money(debit)}</td></tr></tbody></table></div>
+      <div class="actions"><a class="btn small" href="#audit-trail">Audit trail</a>${j.mode === 'practice' ? '<a class="btn small" href="#sales-practice">Sales and receipts</a>' : ''}</div>
+    </div>
+    ${j.mode === 'guided' ? '<section class="sheet">' + docHTML(j) + '</section>' : ''}
+    ${j.mode === 'campaign' ? `<div class="sheet prose"><h2>Work and evidence</h2><p>${esc(state.campaign[j.stepId]?.summary || '')}</p>
+      <a href="#campaign-${j.stepId}">Review the work item</a></div>` : ''}
+    ${canReverse ? `<form id="reverse-posting-form" class="sheet" data-journal="${j.id}">
+      <h2>Reverse this posting</h2>
+      <p class="quiet">This posts the opposite entry and keeps both journals in the audit trail. Any allocations against this entry are released.</p>
+      <div class="allocation-fields"><label>Reason <input name="reason" maxlength="160" required></label></div>
+      <p id="reversal-message" role="status"></p>
+      <div class="actions"><button class="btn" type="submit">Post reversal</button></div>
+    </form>` : ''}`;
+}
+function salesPracticeHTML() {
+  const heading = title('Sales and receipts', 'Post a May sales invoice or receipt, then open the customer record to allocate the payment.');
+  if (!state.done.m12) return heading + '<div class="locked-note">Prepare the April balance sheet to open May for practice. You can allocate April receipts from the <a href="#customers">customer list</a> as you work through the <a href="#inbox">inbox</a>.</div>';
+  const options = PARTIES.filter(p => p.kind === 'c').map(p => `<option value="${p.code}">${esc(p.name)}</option>`).join('');
+  return heading + `<div class="grid2">
+    <form id="sales-posting-form" class="sheet">
+      <h2>New posting</h2>
+      <div class="allocation-fields">
+        <label>Type <select name="type"><option value="SI">Sales invoice</option><option value="SR">Customer receipt</option></select></label>
+        <label>Customer <select name="party" required><option value="">Choose customer</option>${options}</select></label>
+        <label>Date <input type="date" name="date" value="${postingDate()}" min="${MAY_START}" max="${MAY_END}" required></label>
+        <label>Reference <input name="reference" maxlength="40" required></label>
+        <label>Amount (£) <input name="amount" inputmode="decimal" aria-describedby="sales-amount-help" required></label>
+      </div>
+      <p class="quiet" id="sales-amount-help">Enter invoice amounts before VAT. The app adds 20% VAT. For a receipt, enter the amount paid into the bank.</p>
+      <p id="sales-posting-message" role="status"></p>
+      <div class="actions"><button type="submit" class="btn primary">Post to ledger</button></div>
+    </form>
+    <section class="sheet prose"><h2>Try a partial payment</h2>
+      <p>Post a £100 net invoice for The Copper Kettle dated 5 May. On the same date, post a £40 receipt with reference MAY-RECEIPT-01. In the customer record, allocate the receipt to the £120 invoice. The invoice should have £80 outstanding.</p>
+      <p>Match the receipt in the <a href="#may-bank-match">May statement sample</a> and trace both postings in the audit trail. If you reverse the receipt, the invoice returns to £120 outstanding and the statement credit is available to match again.</p>
+      <div class="actions"><a class="btn small" href="#customers">Customers</a><a class="btn small" href="#audit-trail">Audit trail</a></div>
+    </section>
+  </div>`;
+}
+function isMayBankCredit(journal) {
+  return journal?.type === 'SR' && journal.party === MAY_BANK_CREDIT.party &&
+    journal.date === MAY_BANK_CREDIT.date && journal.pence === MAY_BANK_CREDIT.pence &&
+    journal.doc.ref.toUpperCase() === MAY_BANK_CREDIT.ref;
+}
+function mayBankMatchHTML() {
+  const heading = title('May statement sample', 'Match a single bank credit to its receipt in the ledger.');
+  if (!state.done.m12) return heading + '<div class="locked-note">Prepare the April balance sheet to open May for practice.</div>';
+  const example = MAY_BANK_CREDIT;
+  const reversed = new Set(state.journals.map(j => j.reverses));
+  const matched = state.journals.find(j => state.mayBankMatches.includes(j.id) && !reversed.has(j.id));
+  const receipts = postedJournals().filter(j => j.type === 'SR' && j.date >= MAY_START && !reversed.has(j.id));
+  const options = receipts.map(j => `<option value="${j.id}">${esc(shortDate(j.date) + ' · ' + j.doc.ref + ' · ' + j.party + ' · ' + gbp(j.pence / 100))}</option>`).join('');
+  const control = matched
+    ? `<p class="fb good" role="status">Matched to ${journalLink(matched)}.</p>`
+    : receipts.length
+      ? `<form id="may-bank-match-form">
+        <div class="allocation-fields"><label>Ledger receipt <select name="receipt" required><option value="">Choose a receipt</option>${options}</select></label></div>
+        <p id="may-bank-match-message" role="status"></p>
+        <div class="actions"><button class="btn primary" type="submit">Match receipt</button></div>
+      </form>`
+      : '<p class="quiet">Post a customer receipt to the ledger to match it here.</p>';
+  return heading + `<section class="sheet">
+    <h2>Statement credit</h2>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Reference</th><th>Payer</th><th class="num">In</th></tr></thead>
+      <tbody><tr><td>${shortDate(example.date)}</td><td class="code">${example.ref}</td><td>${esc(example.party)}</td><td class="num">${gbp(example.pence / 100)}</td></tr></tbody>
+    </table></div>
+    ${control}
+    <div class="actions"><a class="btn small" href="#sales-practice">Sales and receipts</a><a class="btn small" href="#audit-trail">Audit trail</a></div>
+  </section>`;
+}
+function submitMayBankMatch(form) {
+  if (view !== 'may-bank-match' || !state.done.m12) return;
+  const id = new FormData(form).get('receipt');
+  const j = state.journals.find(item => item.id === id);
+  const reversed = new Set(state.journals.map(item => item.reverses));
+  if (!isMayBankCredit(j) || reversed.has(id)) {
+    return showPostingError('may-bank-match-message', 'Compare the receipt date, reference, payer and amount with the statement.');
+  }
+  if (state.mayBankMatches.some(match => !reversed.has(match))) return;
+  state.mayBankMatches.push(id);
+  saveLocal(); pushRemote(); render();
+}
+function showPostingError(id, text) {
+  const message = document.getElementById(id);
+  if (message) { message.textContent = text; message.className = 'fb bad'; }
+}
+function submitSalesPosting(form) {
+  if (view !== 'sales-practice' || !state.done.m12) return;
+  const fields = new FormData(form);
+  const type = fields.get('type');
+  const party = PARTIES.find(p => p.code === fields.get('party') && p.kind === 'c');
+  const date = fields.get('date');
+  const ref = String(fields.get('reference') || '').trim();
+  const pence = parsePence(fields.get('amount'));
+  const fail = text => showPostingError('sales-posting-message', text);
+  if (!party || !['SI', 'SR'].includes(type)) return fail('Choose a customer and posting type.');
+  if (!isMayDate(date)) return fail('Enter a date in May 2026.');
+  if (!ref || ref.length > 40) return fail('Enter a reference of up to 40 characters.');
+  if (!Number.isSafeInteger(pence) || pence <= 0) return fail('Enter a positive amount with up to two decimal places.');
+  const journal = buildSalesPosting(nextJournalId(), type, party.name, date, ref, pence, new Date().toISOString());
+  const reversed = new Set(state.journals.map(item => item.reverses));
+  if (state.journals.some(item => item.mode === 'practice' && !reversed.has(item.id) && postingReferenceKey(item) === postingReferenceKey(journal))) {
+    return fail('That reference has already been posted for this customer and transaction type.');
+  }
+  state.journals.push(journal);
+  saveLocal(); pushRemote();
+  location.hash = 'journal-' + journal.id;
+}
+function submitReversal(form) {
+  if (view !== 'journal-detail' || !state.done.m12) return;
+  const original = state.journals.find(j => j.id === form.dataset.journal && j.id === journalId);
+  if (!original || original.mode !== 'practice' || original.reverses || state.journals.some(j => j.reverses === original.id)) return;
+  const reason = String(new FormData(form).get('reason') || '').trim();
+  if (!reason || reason.length > 160) return showPostingError('reversal-message', 'Enter a reason of up to 160 characters.');
+  const date = original.date > postingDate() ? original.date : postingDate();
+  const reversal = buildReversal(nextJournalId(), original, date, reason, new Date().toISOString());
+  state.journals.push(reversal);
+  saveLocal(); pushRemote();
+  location.hash = 'journal-' + reversal.id;
+}
+
+function contactControl(kind) {
+  return kind === 'c' ? ['1100', 1] : ['2100', -1];
+}
+
+function contactAmount(t, code, sign) {
+  return t.lines.reduce((total, [account, debit, credit]) =>
+    total + (account === code ? Math.round((debit - credit) * 100) * sign : 0), 0);
+}
+
+function contactActivity(journals, party) {
+  const [code, sign] = contactControl(party.kind);
+  return journals.filter(t => t.party === party.name).map(t => {
+    const pence = contactAmount(t, code, sign);
+    const type = t.reverses ? 'RV' : t.type || txInfo(t).type;
+    return { id: t.id, date: t.date, ref: t.doc.ref || t.id, desc: t.title, pence, type };
+  }).filter(item => item.pence).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function addContactDays(date, days) {
+  const day = new Date(date + 'T00:00:00Z');
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+}
+
+function isAllocationDate(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const time = Date.parse(date + 'T00:00:00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
+}
+
+function applyAllocation(allocation, byId) {
+  const invoice = byId.get(allocation.debit), credit = byId.get(allocation.credit);
+  const { pence, date } = allocation;
+  if (!invoice || !credit || invoice.party !== credit.party || invoice.open <= 0 || credit.open >= 0 ||
+      !Number.isSafeInteger(pence) || pence <= 0 || pence > Math.min(invoice.open, -credit.open) ||
+      !isAllocationDate(date) || date < invoice.date || date < credit.date) return false;
+  invoice.open -= pence;
+  credit.open += pence;
+  return true;
+}
+
+function contactOpenData(kind, asOf, journals = postedJournals(), allocations = state.allocations || []) {
+  const [code, sign] = contactControl(kind);
+  const through = journals.filter(t => t.date <= asOf);
+  const canceled = new Set(through.filter(t => t.reverses).flatMap(t => [t.id, t.reverses]));
+  const parties = PARTIES.filter(p => p.kind === kind);
+  const items = parties.flatMap(p => contactActivity(through, p)
+    .filter(item => !canceled.has(item.id))
+    .map(item => ({
+      ...item, party: p.name, open: item.pence,
+      due: item.pence > 0 ? addContactDays(item.date, p.terms) : null,
+    })));
+  const byId = new Map(items.map(item => [item.id, item]));
+  const applied = allocations.filter(a => a && a.date <= asOf && applyAllocation(a, byId));
+  const control = through.reduce((total, t) => total + contactAmount(t, code, sign), 0);
+  return { items, applied, byId, control };
+}
+
+let ageingDate = '';
 function agedHTML(kind) {
-  const code = kind === 'c' ? '1100' : '2100', sign = kind === 'c' ? 1 : -1;
-  const items = openItems(code, sign), end = new Date('2026-04-30T12:00:00');
-  const bands = [[0, 30], [31, 60], [61, 90], [91, 9999]];
-  let tot = [0, 0, 0, 0, 0];
+  const date = ageingDate || reportDate();
+  const { items, control } = contactOpenData(kind, date);
+  const totals = Array(7).fill(0);
   const rows = PARTIES.filter(p => p.kind === kind).map(p => {
-    const list = items[p.name] || [];
-    const bal = list.reduce((s2, x) => s2 + x.amt, 0);
-    if (Math.abs(bal) < 0.005) return '';
-    const b = [0, 0, 0, 0];
-    list.forEach(x => {
-      const days = Math.round((end - new Date(x.date + 'T12:00:00')) / 86400000);
-      const k = bands.findIndex(r => days >= r[0] && days <= r[1]);
-      b[k < 0 ? 0 : k] += x.amt;
+    const bands = Array(7).fill(0);
+    items.filter(x => x.party === p.name && x.open).forEach(x => {
+      if (x.open < 0) bands[5] += x.open;
+      else {
+        const days = (Date.parse(date) - Date.parse(x.due)) / 86400000;
+        const band = days <= 0 ? 0 : days <= 30 ? 1 : days <= 60 ? 2 : days <= 90 ? 3 : 4;
+        bands[band] += x.open;
+      }
+      bands[6] += x.open;
     });
-    tot = [tot[0] + bal, tot[1] + b[0], tot[2] + b[1], tot[3] + b[2], tot[4] + b[3]];
-    return `<tr><td class="code"><a href="#record-${p.code.toLowerCase()}">${p.code}</a></td><td>${esc(p.name)}</td><td class="num">${money(bal)}</td>
-      <td class="num">${money(b[0])}</td><td class="num">${money(b[1])}</td><td class="num">${money(b[2])}</td><td class="num">${money(b[3])}</td><td class="num">${p.terms} days</td></tr>`;
+    if (!bands.some(Boolean)) return '';
+    bands.forEach((amount, i) => { totals[i] += amount; });
+    return `<tr><td class="code"><a href="#record-${p.code.toLowerCase()}">${p.code}</a></td><td>${esc(p.name)}</td>
+      ${bands.map(amount => `<td class="num">${money(amount / 100)}</td>`).join('')}</tr>`;
   }).join('');
   const label = kind === 'c' ? 'Aged debtors' : 'Aged creditors';
-  return title(label, `Balances at 30 April 2026, split by how long each invoice has been outstanding. ${kind === 'c' ? 'Terms are 30 days, so anything in the 31 to 60 column is already late.' : 'This is what the company owes and when each supplier expects to be paid.'}`, 'kestrel-lane-' + label.toLowerCase().replace(' ', '-')) +
-    `<div class="sheet"><div class="scroll"><table><thead><tr><th>A/C</th><th>Name</th><th class="num">Balance</th><th class="num">Current</th><th class="num">31 to 60</th><th class="num">61 to 90</th><th class="num">Over 90</th><th class="num">Terms</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8" class="quiet">No outstanding balances.</td></tr>'}
-    <tr class="tot"><td></td><td>Totals</td><td class="num">${money(tot[0]) || '0.00'}</td><td class="num">${money(tot[1]) || '0.00'}</td><td class="num">${money(tot[2]) || '0.00'}</td><td class="num">${money(tot[3]) || '0.00'}</td><td class="num">${money(tot[4]) || '0.00'}</td><td></td></tr></tbody></table></div>
-    <p class="quiet">The total should agree with ${kind === 'c' ? 'Trade debtors (1100)' : 'Trade creditors (2100)'} in the trial balance. Checking that the ledger agrees with the control account is a job done every month.</p></div>`;
+  const [code] = contactControl(kind);
+  const controlResult = totals[6] === control ? 'Agrees with the control account.' : `Difference from the control account: ${gbp((totals[6] - control) / 100)}.`;
+  return title(label, 'Open invoice balances grouped by days past due. Unallocated payments and credits appear separately.', 'kestrel-lane-' + label.toLowerCase().replace(' ', '-')) +
+    `<div class="sheet"><div class="actions"><label for="ageing-date">As of</label><input id="ageing-date" type="date" data-f="ageing-date" value="${esc(date)}"></div>
+    <div class="scroll"><table><thead><tr><th>A/C</th><th>Name</th><th class="num">Not due</th><th class="num">1 to 30</th><th class="num">31 to 60</th><th class="num">61 to 90</th><th class="num">Over 90</th><th class="num">Unallocated credits</th><th class="num">Balance</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="9" class="quiet">No outstanding balances.</td></tr>'}
+    <tr class="tot"><td></td><td>Totals</td>${totals.map(amount => `<td class="num">${money(amount / 100) || '0.00'}</td>`).join('')}</tr></tbody></table></div>
+    <p class="quiet">Control account ${code}: ${gbp(control / 100)}. <strong>${controlResult}</strong></p></div>`;
 }
+
+let allocationNotice = null;
+function allocationsHTML(p, data) {
+  const items = data.items.filter(item => item.party === p.name);
+  const invoices = items.filter(item => item.open > 0);
+  const credits = items.filter(item => item.open < 0);
+  const rows = [...invoices, ...credits].map(item => `<tr><td class="code"><a href="#journal-${item.id}">${esc(item.ref)}</a></td>
+    <td>${shortDate(item.date)}</td><td>${item.due ? shortDate(item.due) : '—'}</td>
+    <td class="num">${money(item.pence / 100)}</td><td class="num">${money(item.open / 100)}</td></tr>`).join('');
+  const options = entries => entries.map(item =>
+    `<option value="${esc(item.id)}">${esc(item.ref)} · ${gbp(Math.abs(item.open) / 100)}</option>`).join('');
+  const history = data.applied.filter(a => data.byId.get(a.debit).party === p.name);
+  const historyHTML = history.length ? `<details class="ref"><summary>Allocation history</summary>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Payment or credit</th><th>Invoice</th><th class="num">Allocated</th></tr></thead>
+    <tbody>${history.map(a => `<tr><td>${shortDate(a.date)}</td><td class="code">${esc(data.byId.get(a.credit).ref)}</td><td class="code">${esc(data.byId.get(a.debit).ref)}</td><td class="num">${money(a.pence / 100)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+  return `<section class="sheet"><h2>Open items</h2>
+    <div class="scroll"><table><thead><tr><th>Reference</th><th>Posted</th><th>Due</th><th class="num">Original</th><th class="num">Remaining</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5" class="quiet">No open items.</td></tr>'}</tbody></table></div>
+    ${invoices.length && credits.length ? `<form id="contact-allocation" data-party="${esc(p.code)}">
+      <div class="allocation-fields">
+        <label>Invoice <select name="invoice" required><option value="">Choose invoice</option>${options(invoices)}</select></label>
+        <label>Payment or credit <select name="credit" required><option value="">Choose payment or credit</option>${options(credits)}</select></label>
+        <label>Amount (£) <input name="amount" inputmode="decimal" required></label>
+      </div>
+      <p class="quiet">The allocation uses the practice date or a later posting date when needed.</p>
+      <div class="actions"><button class="btn primary" type="submit">Allocate</button></div>
+    </form>` : ''}
+    <div id="allocation-message" role="status" tabindex="-1"${allocationNotice?.party === p.name ? ' class="fb good"' : ''}>${allocationNotice?.party === p.name ? esc(allocationNotice.message) : ''}</div>
+    ${historyHTML}</section>`;
+}
+
+function submitAllocation(form) {
+  const p = PARTIES.find(party => party.code === form.dataset.party && party.code.toLowerCase() === recordCode);
+  if (!p || view !== 'record') return;
+  const data = contactOpenData(p.kind, reportDate());
+  const fields = new FormData(form);
+  const invoice = data.byId.get(fields.get('invoice')), credit = data.byId.get(fields.get('credit'));
+  const pence = parsePence(fields.get('amount'));
+  const message = document.getElementById('allocation-message');
+  const fail = text => { message.textContent = text; message.className = 'fb bad'; };
+  if (!Number.isSafeInteger(pence) || pence <= 0) return fail('Enter a positive amount with up to two decimal places.');
+  if (invoice?.party !== p.name || credit?.party !== p.name) return fail('Choose an invoice and a payment or credit for this account.');
+  const related = new Set(state.allocations.flatMap(a =>
+    a.debit === invoice.id ? [a.credit] : a.credit === credit.id ? [a.debit] : []));
+  const latestReversal = postedJournals().filter(j => related.has(j.reverses)).at(-1)?.date;
+  const date = [today(), invoice.date, credit.date, latestReversal || ''].sort().at(-1);
+  const allocation = { debit: invoice.id, credit: credit.id, pence, date };
+  if (!applyAllocation(allocation, data.byId)) return fail('Enter an amount that fits both remaining balances.');
+  state.allocations = [...(state.allocations || []), allocation];
+  allocationNotice = { party: p.name, message: `Allocated ${gbp(pence / 100)} from ${credit.ref} to ${invoice.ref}.` };
+  saveLocal(); pushRemote(); render();
+  document.getElementById('allocation-message')?.focus();
+}
+
 function recordHTML() {
   const p = PARTIES.find(x => x.code.toLowerCase() === recordCode);
   if (!p) return title('Record not found') + '<div class="locked-note">Choose a customer or supplier from the list.</div>';
-  const code = p.kind === 'c' ? '1100' : '2100', sign = p.kind === 'c' ? 1 : -1;
-  const list = (openItems(code, sign)[p.name] || []);
-  const bal = list.reduce((s2, x) => s2 + x.amt, 0);
+  const date = reportDate(), journals = postedJournals();
+  const list = contactActivity(journals.filter(t => t.date <= date), p);
+  const bal = list.reduce((total, x) => total + x.pence, 0) / 100;
   let run = 0;
-  const rows = list.map(x => { run += x.amt; return `<tr><td><span class="tt">${x.type}</span></td><td>${shortDate(x.date)}</td><td class="code">${esc(x.ref)}</td><td>${esc(x.desc)}</td><td class="num">${money(x.amt)}</td><td class="num">${money(run)}</td></tr>`; }).join('');
+  const rows = list.map(x => { run += x.pence; return `<tr><td><span class="tt">${esc(x.type)}</span></td><td>${shortDate(x.date)}</td><td class="code"><a href="#journal-${x.id}">${esc(x.ref)}</a></td><td>${esc(x.desc)}</td><td class="num">${money(x.pence / 100)}</td><td class="num">${money(run / 100)}</td></tr>`; }).join('');
   const used = p.limit ? Math.round(bal / p.limit * 100) : 0;
   return title(p.name, `${p.kind === 'c' ? 'Customer' : 'Supplier'} record, account ${p.code}.`, 'kestrel-lane-' + p.code.toLowerCase()) + `
   <div class="grid2">
@@ -1985,41 +2505,54 @@ function recordHTML() {
       ${p.limit ? `<div class="hb"><span>Credit used</span><div class="track"><i class="${used > 90 ? 'warn' : ''}" style="width:${Math.min(100, Math.max(2, used))}%"></i></div><b class="num">${used}%</b></div>` : ''}</div>
     <div class="sheet"><h2>Activity</h2><div class="scroll"><table><thead><tr><th>Type</th><th>Date</th><th>Ref</th><th>Details</th><th class="num">Amount</th><th class="num">Balance</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6" class="quiet">Nothing posted to this account yet.</td></tr>'}</tbody></table></div></div>
-  </div>`;
+  </div>
+  ${allocationsHTML(p, contactOpenData(p.kind, date, journals))}`;
 }
 
 function productsHTML() {
-  const f = listFilter.toLowerCase();
-  let tb = 0, ts = 0, tc = 0;
-  const rows = PRODUCTS.map(p => {
-    const sold = p.bought - p.closing;
-    tb += p.bought; ts += sold; tc += p.closing;
-    if (f && !(p.code + ' ' + p.name + ' ' + p.group + ' ' + p.supplier).toLowerCase().includes(f)) return '';
-    return `<tr><td class="code">${p.code}</td><td>${esc(p.name)}</td><td>${esc(p.group)}</td><td>${esc(p.supplier)}</td>
-      <td class="num">${money(p.bought)}</td><td class="num">${money(sold)}</td><td class="num">${money(p.closing)}</td></tr>`;
+  const opening = Boolean(state.done.m08), receipt = state.campaign['goods-receipt'], accrued = state.campaign['goods-accrual'];
+  const activity = Object.values(state.campaign).map(record => record.stock).filter(Boolean);
+  const find = listFilter.toLowerCase();
+  const catalogue = [...PRODUCTS, { code: 'SW-BOWL', name: 'Stoneware serving bowls', group: 'Ceramics', supplier: 'Calder Ceramics Ltd', closing: 0 }];
+  const rows = catalogue.filter(p => [p.code, p.name, p.group, p.supplier].join(' ').toLowerCase().includes(find)).map(p => {
+    const related = activity.filter(move => move.product === p.code);
+    const onHand = p.code === 'DIN-STONE' && opening ? 50 + related.reduce((total, move) => total + move.quantity, 0)
+      : p.code === 'SW-BOWL' && receipt ? receipt.qtyReceived : null;
+    const quarantine = related.reduce((total, move) => total + move.quarantine, 0);
+    const openingPence = opening ? p.closing * 100 : 0;
+    const pence = openingPence + related.reduce((total, move) => total + move.costPence, 0) + (p.code === 'SW-BOWL' ? accrued?.netPence || 0 : 0);
+    const order = p.code === 'SW-BOWL' && receipt ? `<a href="#campaign-goods-receipt">${receipt.qtyOutstanding}</a>` : '—';
+    return `<tr><td class="code">${p.code}</td><td>${esc(p.name)}</td><td>${esc(p.supplier)}</td><td class="num">${onHand ?? '—'}</td>
+      <td class="num">${quarantine || '—'}</td><td class="num">${order}</td><td class="num">${gbp(pence / 100)}</td></tr>`;
   }).join('');
-  const counted = state.done.m08;
-  return title('Product records', 'What the company bought in April, what went out in the goods it sold, and what was left on the shelf at the month end. Everything is at cost, never at selling price.', 'kestrel-lane-products') +
-    `<div class="sheet">${filterRow('Code, product, group or supplier')}<div class="scroll"><table><thead><tr><th>Code</th><th>Product</th><th>Group</th><th>Supplier</th><th class="num">Bought in</th><th class="num">Out, cost of sales</th><th class="num">Closing value</th></tr></thead>
+  return title('Product records', 'Review the opening stock count, quantities received or despatched, and the cost posted to the books.') +
+    `<div class="sheet">${filterRow('Code, product, group or supplier')}<div class="scroll"><table><thead><tr><th>Code</th><th>Product</th><th>Supplier</th>
+    <th class="num">On hand</th><th class="num">Quarantine</th><th class="num">Open on order</th><th class="num">Value in books</th></tr></thead>
     <tbody>${rows || '<tr><td colspan="7" class="quiet">Nothing matches that search.</td></tr>'}
-    <tr class="tot"><td></td><td>Totals</td><td></td><td></td><td class="num">${money(tb)}</td><td class="num">${money(ts)}</td><td class="num">${money(tc)}</td></tr></tbody></table></div>
-    <p class="quiet">Bought in agrees with Purchases (5000) in the trial balance. Closing value agrees with Stock (1001) ${counted ? 'once the stock count has been posted' : 'after you post the stock count in Level 2'}, and the difference is the cost of the goods actually sold.</p></div>`;
+    <tr class="tot"><td colspan="6"><a href="#nominal-1001">Stock control account</a></td><td class="num">${gbp(caseLedger().m.stock)}</td></tr></tbody></table></div>
+    <p class="quiet">${opening ? 'The April count supplies opening values. Unit quantities are tracked for the two lots used in the trading case.' : 'Stock values appear after the April stock count is posted.'}
+      ${receipt && !accrued ? 'The new bowls appear in quantities on hand. Their value is entered during the close.' : ''}</p></div>`;
 }
 function monthEndHTML() {
+  const mayClose = state.campaign['may-close'];
+  const bankFinalized = recCalc().done;
+  const completeStep = id => !!state.done[id] && (id !== 'm03' || bankFinalized);
   const rows = MONTH_END.map(step => {
-    const done = step[1].every(id => state.done[id]);
+    const done = step[1].every(completeStep);
     const part = !done && step[1].some(id => state.done[id]);
     return `<tr><td>${esc(step[0])}</td><td><span class="chip ${done ? 'done' : 'grey'}">${done ? 'Done' : part ? 'In progress' : 'To do'}</span></td></tr>`;
   }).join('');
-  const all = MONTH_END.every(st => st[1].every(id => state.done[id]));
+  const all = MONTH_END.every(st => st[1].every(completeStep));
   return title('Month end', 'The routine a finance team works through before it can say a month is closed. Each step here is one of your tasks.', 'kestrel-lane-month-end') +
     `<div class="sheet"><div class="scroll"><table><thead><tr><th>Step</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="fb ${all ? 'good' : 'hint'}">${all ? 'April is closed. In real software the period would now be locked so nobody can post into it by mistake.'
+    <div class="fb ${all ? 'good' : 'hint'}">${all ? 'April is closed. Continue to the next trading month from the company journey.'
       : 'April is still open. Work through the tasks in your inbox and the steps tick off here.'}</div>
-    <p class="quiet">Sage locks a period once it is closed, so a late invoice has to go into the next month instead. That is why cut-off matters so much at the month end.</p></div>`;
+    <div class="actions"><a href="#journey">Company journey</a></div></div>
+    <section class="sheet prose"><h2>May close</h2><p>${mayClose ? esc(mayClose.summary) : 'Review the May bank, trade balances and stock accrual when the close arrives in your work queue.'}</p>
+    ${mayClose ? '<a href="#campaign-may-close">Review the approved close</a>' : ''}</section>`;
 }
 function yearEndHTML() {
-  const L = ledgerAt(curIdx()), m = L.m;
+  const L = currentLedger(APRIL_END), m = L.m;
   const ready = state.done.m11;
   return title('Year end', 'What happens on 31 March 2027, the end of the company\u2019s first financial year.', 'kestrel-lane-year-end') + `
   <div class="sheet prose"><h2>The routine</h2>
@@ -2044,34 +2577,43 @@ function yearEndHTML() {
 /* ---------- statements, remittances ---------- */
 function partyDoc(kind) {
   const p = PARTIES.find(x => x.code.toLowerCase() === recordCode);
-  if (!p) return title('Not found') + '<div class="locked-note">Choose an account from the list.</div>';
-  const code = p.kind === 'c' ? '1100' : '2100', sign = p.kind === 'c' ? 1 : -1;
-  const list = openItems(code, sign)[p.name] || [];
-  const bal = list.reduce((s2, x) => s2 + x.amt, 0);
+  if (!p || (kind === 'stmt') !== (p.kind === 'c')) return title('Not found') + '<div class="locked-note">Choose an account from the list.</div>';
+  const date = reportDate(), journals = postedJournals();
+  const list = contactActivity(journals.filter(t => t.date <= date), p);
+  const balance = list.reduce((total, item) => total + item.pence, 0);
   if (kind === 'stmt') {
-    let run = 0;
-    const rows = list.map(x => { run += x.amt; return `<tr><td>${shortDate(x.date)}</td><td class="code">${esc(x.ref)}</td><td>${x.type === 'SI' ? 'Invoice' : x.type === 'SC' ? 'Credit note' : 'Payment received, thank you'}</td>
-      <td class="num">${x.amt > 0 ? money(x.amt) : ''}</td><td class="num">${x.amt < 0 ? money(-x.amt) : ''}</td><td class="num">${money(run)}</td></tr>`; }).join('');
-    const open2 = list.filter(x => x.amt > 0).reduce((s2, x) => s2 + x.amt, 0);
-    return title('Customer statement', `${p.name}, at 30 April 2026. This is the document you send a customer so they can agree what they owe.`, 'kestrel-lane-statement-' + p.code.toLowerCase()) + `
+    let running = 0;
+    const rows = list.map(x => {
+      running += x.pence;
+      return `<tr><td>${shortDate(x.date)}</td><td class="code"><a href="#journal-${x.id}">${esc(x.ref)}</a></td><td>${esc(x.desc)}</td>
+        <td class="num">${x.pence > 0 ? money(x.pence / 100) : ''}</td><td class="num">${x.pence < 0 ? money(-x.pence / 100) : ''}</td><td class="num">${money(running / 100)}</td></tr>`;
+    }).join('');
+    return title('Customer statement', `${p.name}, at ${fmtDate(date)}.`, 'kestrel-lane-statement-' + p.code.toLowerCase()) + `
     <div class="doc"><div class="kind">Statement of account</div>
       <div class="parties"><div><small>From</small>${esc(US)}<br>Kestrel Lane Trade Park, Bury</div><div><small>To</small>${esc(p.name)}<br>${esc(p.place)}</div>
-      <div><small>Account</small>${p.code}</div><div><small>Date</small>30 April 2026</div></div>
+      <div><small>Account</small>${p.code}</div><div><small>Date</small>${fmtDate(date)}</div></div>
       <div class="scroll"><table><thead><tr><th>Date</th><th>Reference</th><th>Details</th><th class="num">Charges</th><th class="num">Credits</th><th class="num">Balance</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6" class="quiet">Nothing on this account.</td></tr>'}
-      <tr class="tot"><td colspan="5">Amount due</td><td class="num">${money(bal) || '0.00'}</td></tr></tbody></table></div>
-      <div class="note">Payment terms are ${p.terms} days from the date of invoice. Invoices totalling ${gbp(open2)} are shown above. Please let us know within seven days if anything on this statement is wrong.</div></div>`;
+      <tr class="tot"><td colspan="5">Account balance</td><td class="num">${money(balance / 100) || '0.00'}</td></tr></tbody></table></div>
+      <div class="note">Payment terms are ${p.terms} days from the invoice date.</div></div>`;
   }
-  const pays = list.filter(x => x.amt < 0);
-  const paid = pays.reduce((s2, x) => s2 + -x.amt, 0);
-  return title('Remittance advice', `${p.name}. This goes to a supplier with a payment so they know which invoices it settles.`, 'kestrel-lane-remittance-' + p.code.toLowerCase()) + `
+  const data = contactOpenData(p.kind, date, journals);
+  const payments = data.items.filter(x => x.party === p.name && x.type === 'PP' && x.pence < 0);
+  const rows = payments.map(payment => {
+    const applied = data.applied.filter(a => a.credit === payment.id).map(a =>
+      `${esc(data.byId.get(a.debit).ref)} (${gbp(a.pence / 100)})`).join(', ');
+    return `<tr><td>${shortDate(payment.date)}</td><td class="code">${esc(payment.ref)}</td><td>${applied || '—'}</td>
+      <td class="num">${money(-payment.open / 100) || '0.00'}</td><td class="num">${money(-payment.pence / 100)}</td></tr>`;
+  }).join('');
+  const paid = payments.reduce((total, payment) => total - payment.pence, 0);
+  return title('Remittance advice', `${p.name}. Shows what was paid and which invoices each payment settles.`, 'kestrel-lane-remittance-' + p.code.toLowerCase()) + `
   <div class="doc"><div class="kind">Remittance advice</div>
     <div class="parties"><div><small>From</small>${esc(US)}</div><div><small>To</small>${esc(p.name)}<br>${esc(p.place)}</div>
-    <div><small>Account</small>${p.code}</div><div><small>Date</small>30 April 2026</div></div>
-    <div class="scroll"><table><thead><tr><th>Date</th><th>Reference</th><th>Details</th><th class="num">Amount paid</th></tr></thead>
-    <tbody>${pays.map(x => `<tr><td>${shortDate(x.date)}</td><td class="code">${esc(x.ref)}</td><td>${esc(x.desc)}</td><td class="num">${money(-x.amt)}</td></tr>`).join('') || '<tr><td colspan="4" class="quiet">Nothing has been paid to this supplier yet.</td></tr>'}
-    <tr class="tot"><td colspan="3">Total paid</td><td class="num">${money(paid) || '0.00'}</td></tr></tbody></table></div>
-    <div class="note">Balance still outstanding on this account at 30 April 2026: ${gbp(bal)}.</div></div>`;
+    <div><small>Account</small>${p.code}</div><div><small>Date</small>${fmtDate(date)}</div></div>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Reference</th><th>Invoices paid</th><th class="num">Unallocated</th><th class="num">Amount paid</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5" class="quiet">Nothing has been paid to this supplier yet.</td></tr>'}
+    <tr class="tot"><td colspan="4">Total paid</td><td class="num">${money(paid / 100) || '0.00'}</td></tr></tbody></table></div>
+    <div class="note">Account balance at ${fmtDate(date)}: ${gbp(balance / 100)}.</div></div>`;
 }
 
 /* ---------- batch invoice entry ---------- */
@@ -2139,94 +2681,183 @@ function backupHTML() {
   const n = count(state.done);
   return title('Backup and restore', 'Keep a copy of your work outside the app, or put a saved copy back.', '') + `
   <div class="grid2">
-    <div class="sheet prose"><h2>Back up</h2><p>Saves a small file holding which tasks you have completed, how many attempts each took and your bank reconciliation ticks. It holds no personal information.</p>
+    <div class="sheet prose"><h2>Back up</h2><p>Saves your task progress, posted journals, bank reconciliation, and allocations. Your first name stays out of the file.</p>
       <p class="quiet">${n} of ${TASKS.length} tasks recorded.</p>
-      <div class="actions"><button class="btn primary" data-act="backup"${dlNs ? '' : ' disabled'}>Download a backup</button></div>
-      ${dlNs ? '' : '<p class="quiet">Downloads are not available in this view.</p>'}</div>
+      <div class="actions"><button class="btn primary" data-act="backup">Download a backup</button></div>
+    </div>
     <div class="sheet prose"><h2>Restore</h2><p>Loads a backup file and replaces what is in the app now. Your current progress is overwritten, so take a backup first if you are unsure.</p>
       <div class="actions"><input type="file" id="restore" data-f="restore" accept=".json,application/json" aria-label="Choose a backup file"></div>
       ${restoreMsg ? `<div class="fb ${restoreMsg[0]}">${esc(restoreMsg[1])}</div>` : ''}</div>
   </div>`;
 }
+function browserDownload(name, data, type) {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  try { link.click(); }
+  finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
 async function doBackup() {
-  if (!dlNs) return;
-  const data = JSON.stringify({ app: 'kestrel-lane-practice-ledger', saved: new Date().toISOString(), done: state.done, rec: state.rec || {} }, null, 2);
-  try { await dlNs.save({ filename: 'kestrel-lane-backup.json', data }); }
-  catch (e) { if (e && e.code !== 'declined') { restoreMsg = ['bad', 'The backup did not download. Try again.']; render(); } }
+  const filename = 'kestrel-lane-backup.json';
+  const data = JSON.stringify({ app: 'kestrel-lane-practice-ledger', version: 2, ...savedWork() }, null, 2);
+  try {
+    if (dlNs) await dlNs.save({ filename, data });
+    else browserDownload(filename, data, 'application/json');
+  } catch (e) { if (e?.code !== 'declined') { restoreMsg = ['bad', 'The backup did not download. Try again.']; render(); } }
 }
 function doRestore(file) {
   if (!file) return;
   const fr = new FileReader();
-  fr.onload = () => {
+  fr.onload = () => changeProgress(() => {
     try {
-      const o = JSON.parse(fr.result);
-      if (!o || typeof o.done !== 'object' || o.done === null) throw 0;
-      const keep = {};
-      Object.keys(o.done).forEach(k => { if (TASKS.some(t => t.id === k)) keep[k] = o.done[k]; });
-      state = { done: keep, rec: (o.rec && typeof o.rec === 'object') ? o.rec : {} };
-      draft = null; cursor = null; saveLocal(); pushRemote();
-      restoreMsg = ['good', `Restored ${count(keep)} of ${TASKS.length} tasks from the backup.`];
-    } catch (e) { restoreMsg = ['bad', 'That file is not a Kestrel Lane backup.']; }
+      const backup = JSON.parse(fr.result);
+      if (backup?.app !== 'kestrel-lane-practice-ledger' || !backup.done || typeof backup.done !== 'object' || Array.isArray(backup.done)) throw new Error();
+      state = readProgress(backup, state.me);
+      draft = null; cursor = null; evening = false; saveLocal(); pushRemote();
+      restoreMsg = ['good', `Restored ${count(state.done)} tasks, ${state.journals.length} journals and ${state.allocations.length} allocations.`];
+    } catch { restoreMsg = ['bad', 'That file is not a Kestrel Lane backup.']; }
     render();
-  };
+  });
   fr.onerror = () => { restoreMsg = ['bad', 'That file could not be read.']; render(); };
   fr.readAsText(file);
 }
 
 /* ---------- bank reconciliation ---------- */
-function recKey(l) { return l.task; }
+const BANK_STATEMENT_END = '2026-04-30';
+const APRIL_OUTSTANDING_TASKS = new Set(['t26', 't27']);
+let recFeedback = '';
+
+function bankMatch(row, line) {
+  return line.task === row[5] && line.date === row[0] &&
+    Math.round(line.dr * 100) === Math.round(row[3] * 100) &&
+    Math.round(line.cr * 100) === Math.round(row[2] * 100);
+}
+
 function recCalc() {
-  const L = ledgerAt(curIdx()), lines = L.lines.filter(l => l.code === '1200');
-  const stmtClose = BANK_STATEMENT.reduce((s, r) => s + r[3] - r[2], 0);
-  const ledgerBal = lines.reduce((s, l) => s + l.dr - l.cr, 0);
-  const ticked = l => !!(state.rec || {})[recKey(l)];
-  const unIn = lines.filter(l => !ticked(l) && l.dr).reduce((s, l) => s + l.dr, 0);
-  const unOut = lines.filter(l => !ticked(l) && l.cr).reduce((s, l) => s + l.cr, 0);
-  const adj = stmtClose + unIn - unOut, diff = adj - ledgerBal;
-  return { L, lines, stmtClose, ledgerBal, ticked, unIn, unOut, adj, diff, done: Math.abs(diff) < 0.005 && lines.length > 0 };
+  const entries = currentLedger(BANK_STATEMENT_END).lines.filter(line => line.code === '1200');
+  const linesById = new Map(entries.map(line => [line.id, line]));
+  const saved = state.rec || {};
+  const matches = {};
+  const matchedIds = new Set();
+
+  for (const row of BANK_STATEMENT) {
+    const [, , , , statementId, taskId] = row;
+    let line;
+    if (saved.matches && typeof saved.matches === 'object') {
+      line = linesById.get(saved.matches[statementId]);
+    } else if (saved[taskId] === 1 || saved[taskId] === true) {
+      // Old checkboxes recorded the expected journal only when the learner ticked it.
+      line = entries.find(entry => bankMatch(row, entry));
+    }
+    if (!line || matchedIds.has(line.id) || !bankMatch(row, line)) continue;
+    matches[statementId] = line.id;
+    matchedIds.add(line.id);
+  }
+
+  const lines = entries.map(line => ({ ...line, status: matchedIds.has(line.id) ? 'matched' : 'unmatched' }));
+  const outstanding = lines.filter(line => line.status === 'unmatched');
+  const stmtClose = BANK_STATEMENT.reduce((sum, row) => sum + Math.round((row[3] - row[2]) * 100), 0);
+  const ledgerBal = lines.reduce((sum, line) => sum + Math.round((line.dr - line.cr) * 100), 0);
+  const unIn = outstanding.reduce((sum, line) => sum + Math.round(line.dr * 100), 0);
+  const unOut = outstanding.reduce((sum, line) => sum + Math.round(line.cr * 100), 0);
+  const adj = stmtClose + unIn - unOut;
+  const diff = adj - ledgerBal;
+  const unmatchedStatement = BANK_STATEMENT.length - matchedIds.size;
+  const outstandingTasks = new Set(outstanding.map(line => line.task));
+  const ready = !unmatchedStatement && diff === 0 && outstanding.length === APRIL_OUTSTANDING_TASKS.size &&
+    [...APRIL_OUTSTANDING_TASKS].every(taskId => outstandingTasks.has(taskId));
+  return {
+    lines, matches, unmatchedStatement, ready, done: ready && saved.finalized === true && !!saved.matches,
+    stmtClose: stmtClose / 100, ledgerBal: ledgerBal / 100, unIn: unIn / 100, unOut: unOut / 100,
+    adj: adj / 100, diff: diff / 100
+  };
 }
-function recGapHTML() {
-  const c = recCalc();
-  if (!c.lines.length) return '';
-  const n = c.lines.filter(l => !c.ticked(l)).length;
-  return c.done ? '<span class="y">Reconciled</span>' : `<span class="quiet">${n} unticked \u00b7 difference ${gbp(Math.abs(c.diff))}</span>`;
+
+function updateRec(matches, finalized) {
+  state.rec = { matches, finalized };
+  recFeedback = '';
+  saveLocal();
+  pushRemote();
 }
-function recSumHTML() {
-  const { stmtClose, ledgerBal, unIn, unOut, adj, diff, done } = recCalc();
+
+function selectRecMatch(statementId, lineId) {
+  const { lines, matches, done } = recCalc();
+  const row = BANK_STATEMENT.find(entry => entry[4] === statementId);
+  if (!row || done) return;
+  if (!lineId) {
+    delete matches[statementId];
+    updateRec(matches, false);
+    return;
+  }
+
+  const line = lines.find(entry => entry.id === lineId);
+  if (!line || (line.status === 'matched' && matches[statementId] !== lineId) || !bankMatch(row, line)) {
+    recFeedback = 'This entry does not match the statement line. Compare the reference or details, date and amount.';
+    return;
+  }
+  matches[statementId] = line.id;
+  updateRec(matches, false);
+}
+
+function recSumHTML(c) {
+  let message = 'Post missing bank items from the inbox and match every statement line before finalizing.';
+  if (c.done) message = 'Reconciled. The two outstanding entries are timing differences.';
+  else if (c.ready) message = 'Every statement line is matched and the difference is zero. Review the outstanding items and finalize.';
+  else if (!c.unmatchedStatement) message = 'Check that the April bank ledger includes the two outstanding cheques from the inbox.';
   return `<h2>Reconciliation at 30 April 2026</h2>
     <div class="scroll"><table><tbody>
-      <tr><td>Balance per bank statement</td><td class="num">${money(stmtClose)}</td></tr>
-      <tr><td>Add: money paid in, not yet on the statement</td><td class="num">${money(unIn) || '0.00'}</td></tr>
-      <tr><td>Less: payments not yet out of the bank</td><td class="num">${unOut ? '(' + money(unOut) + ')' : '0.00'}</td></tr>
-      <tr class="sub"><td>Adjusted balance</td><td class="num">${money(adj)}</td></tr>
-      <tr><td>Balance per your books</td><td class="num">${money(ledgerBal)}</td></tr>
-      <tr class="tot"><td>Difference</td><td class="num">${money(diff) || '0.00'}</td></tr>
+      <tr><td>Balance per bank statement</td><td class="num">${money(c.stmtClose) || '0.00'}</td></tr>
+      <tr><td>Add unmatched receipts in your books</td><td class="num">${money(c.unIn) || '0.00'}</td></tr>
+      <tr><td>Less unmatched payments in your books</td><td class="num">${c.unOut ? '(' + money(c.unOut) + ')' : '0.00'}</td></tr>
+      <tr class="sub"><td>Adjusted balance</td><td class="num">${money(c.adj) || '0.00'}</td></tr>
+      <tr><td>Balance per your books</td><td class="num">${money(c.ledgerBal) || '0.00'}</td></tr>
+      <tr class="tot"><td>Difference</td><td class="num">${money(c.diff) || '0.00'}</td></tr>
     </tbody></table></div>
-    <div class="fb ${done ? 'good' : 'hint'}">${done ? 'Reconciled. The adjusted statement balance agrees with your books, and the unticked items are the ones the bank has not processed yet.'
-      : 'Not reconciled yet. Tick each entry in your books that you can find on the statement, matching the date and the amount.'}</div>`;
+    <div id="rec-status" class="fb ${c.done ? 'good' : 'hint'}" role="status" tabindex="-1">${message}</div>
+    <div class="actions">${c.done
+      ? '<a class="btn primary" href="#inbox">Return to inbox</a>' + (campaignStarted() ? '' : '<button class="btn" data-act="rec-reopen">Reopen reconciliation</button>')
+      : `<button class="btn primary" data-act="rec-finalize"${c.ready ? '' : ' disabled'}>Finalize reconciliation</button>`}</div>`;
 }
+
 function reconcileHTML() {
-  const { lines, ticked } = recCalc();
-  let bal = 0;
-  const stmt = BANK_STATEMENT.map(r => { bal += r[3] - r[2]; return `<tr><td class="dt">${shortDate(r[0])}</td><td>${esc(r[1])}</td><td class="num">${money(r[2])}</td><td class="num">${money(r[3])}</td><td class="num">${money(bal)}</td></tr>`; }).join('');
-  const led = lines.length ? lines.map(l => `<tr class="${ticked(l) ? 'matched' : ''}"><td><input type="checkbox" data-f="rec" data-k="${esc(recKey(l))}" ${ticked(l) ? 'checked' : ''} aria-label="Mark ${esc(l.desc)} as on the statement"></td>
-    <td class="dt">${shortDate(l.date)}</td><td>${esc(l.desc)}</td><td class="num">${money(l.dr)}</td><td class="num">${money(l.cr)}</td></tr>`).join('')
-    : '<tr><td colspan="5" class="quiet">No bank entries posted yet.</td></tr>';
-  return title('Bank reconciliation', 'Tick every entry in your books that also appears on the bank statement. Whatever is left unticked is a timing difference, and it explains the gap between the two balances.', 'kestrel-lane-bank-reconciliation') + `
-  <div class="grid2">
-    <div class="sheet"><div class="panel-head"><h2>Bank statement</h2><span class="quiet">Northern Counties Bank</span></div>
-      <div class="scroll"><table><thead><tr><th>Date</th><th>Details</th><th class="num">Out</th><th class="num">In</th><th class="num">Balance</th></tr></thead><tbody>${stmt}</tbody></table></div></div>
-    <div class="sheet"><div class="panel-head"><h2>Your books</h2><span id="recgap">${recGapHTML()}</span></div>
-      <div class="scroll"><table><thead><tr><th>On statement</th><th>Date</th><th>Details</th><th class="num">In</th><th class="num">Out</th></tr></thead><tbody>${led}</tbody></table></div>
-      ${lines.length ? `<div class="actions"><button class="btn small ghost" data-act="rec-clear">Clear all ticks</button></div>` : ''}</div>
-  </div>
-  <div class="sheet narrow" id="recsum">${recSumHTML()}</div>`;
+  const c = recCalc();
+  let balance = 0;
+  const statementRows = BANK_STATEMENT.map(([date, details, out, incoming, statementId]) => {
+    balance += incoming - out;
+    const selected = c.matches[statementId];
+    const candidates = c.lines.filter(line => line.id === selected || (line.status === 'unmatched' && (incoming ? line.dr : line.cr)));
+    const options = candidates.map(line => {
+      const label = `${shortDate(line.date)} · ${line.ref} · ${line.desc} · ${gbp(line.dr || line.cr)}`;
+      return `<option value="${esc(line.id)}"${line.id === selected ? ' selected' : ''}>${esc(label)}</option>`;
+    }).join('');
+    const control = c.done
+      ? esc(candidates.find(line => line.id === selected).ref)
+      : `<select id="rec-${statementId}" data-f="rec-match" data-k="${statementId}" aria-label="${esc('Match ' + details)}"${options ? '' : ' disabled'}><option value="">${options ? 'Select a ledger entry' : 'No eligible entries'}</option>${options}</select>`;
+    return `<tr class="${selected ? 'matched' : ''}"><td class="dt">${shortDate(date)}</td><td>${esc(details)}</td>
+      <td class="num">${money(out)}</td><td class="num">${money(incoming)}</td><td class="num">${money(balance)}</td><td>${control}</td></tr>`;
+  }).join('');
+  const ledgerRows = c.lines.map(line => `<tr class="${line.status === 'matched' ? 'matched' : ''}"><td class="dt">${shortDate(line.date)}</td>
+    <td class="code">${esc(line.ref)}</td><td>${esc(line.desc)}</td><td class="num">${money(line.dr)}</td><td class="num">${money(line.cr)}</td>
+    <td>${line.status === 'matched' ? 'Matched' : c.ready ? 'Outstanding' : 'Unmatched'}</td></tr>`).join('');
+  const summary = c.done ? 'Reconciled' : `${c.unmatchedStatement} of ${BANK_STATEMENT.length} statement lines unmatched`;
+  return title('Bank reconciliation', 'Match each statement line to its entry in your books. Use the reference or details as well as the date and amount.', 'kestrel-lane-bank-reconciliation') + `
+    <div class="sheet"><div class="panel-head"><h2>April bank statement</h2><span class="quiet">${summary}</span></div>
+      ${recFeedback ? `<div id="rec-feedback" class="fb bad" role="alert" tabindex="-1">${esc(recFeedback)}</div>` : ''}
+      <div class="scroll"><table class="rec-table"><thead><tr><th>Date</th><th>Details</th><th class="num">Out</th><th class="num">In</th><th class="num">Balance</th><th>Ledger match</th></tr></thead><tbody>${statementRows}</tbody></table></div>
+    </div>
+    <div class="sheet"><h2>April bank ledger</h2>
+      <div class="scroll"><table><thead><tr><th>Date</th><th>Reference</th><th>Details</th><th class="num">In</th><th class="num">Out</th><th>Status</th></tr></thead>
+      <tbody>${ledgerRows || '<tr><td colspan="6" class="quiet">No bank entries posted yet.</td></tr>'}</tbody></table></div>
+    </div>
+    <div class="sheet narrow">${recSumHTML(c)}</div>`;
 }
 
 /* ---------- shell ---------- */
 function railHTML() {
   const mod = moduleOf(view);
-  const links = mod.links.map(l => `<a href="#${l[0]}"${view === l[0] ? ' aria-current="page"' : ''}>${l[1]}${lockedView(l[0]) ? '<span class="lock">Level 2</span>' : l[0] === 'inbox' && openCount() ? `<span class="badge">${openCount()}</span>` : ''}</a>`).join('');
+  const links = mod.links.map(l => `<a href="#${l[0]}"${view === l[0] ? ' aria-current="page"' : ''}>${l[1]}${l[0] === 'inbox' && openCount() ? `<span class="badge">${openCount()}</span>` : ''}</a>`).join('');
   const mods = MODULES.map(m => `<a class="mod${m.id === mod.id ? ' on' : ''}" href="#${m.links[0][0]}">${m.name}</a>`).join('');
   return `<div class="pane links"><div class="ph">Links</div><nav aria-label="Pages in this module">${links}</nav></div>
   <div class="pane mods"><div class="ph">Modules</div><nav aria-label="Modules">${mods}</nav></div>`;
@@ -2238,16 +2869,24 @@ function processHTML(mod) {
 }
 function topbarHTML() {
   if (view === 'feedback') return '<div class="selbar"><div class="crumb"><b>Trial feedback</b></div></div>';
-  const mod = moduleOf(view), d = today();
+  const mod = moduleOf(view), d = campaignDate() || today();
   return `<div class="selbar"><div class="crumb"><b>${esc(mod.name)}</b><span>\u203a</span><span>${esc(viewLabel(view))}</span></div>
     <div class="tb-right"><span>Program date <b>${shortDate(d)} 2026</b></span><span>Period <b>${monthLabel(d)}</b></span></div></div>`;
 }
-function statusHTML() {
-  const cur = curIdx(), L = ledgerAt(cur), open = openCount();
-  return `<span>${esc(US)}</span><span>Day ${Math.min(state.day + 1, DAYS.length)} \u00b7 ${dayLabel(today())}</span><span>Signed in as ${esc(LEVELS[levelOf(cur) - 1].role)}</span>
-  <span>Cash at bank ${gbp(L.m.bank)}</span><span>${open} item${open === 1 ? '' : 's'} open</span><span class="right">${syncMode === 'account' ? 'Saved to your Claude account' : 'Saved in this browser'}</span>`;
+function workStorageLabel() {
+  if (accountSession) {
+    if (accountConflict) return 'Account save needs review';
+    return accountPending ? 'Account save pending' : 'Saved to your account';
+  }
+  if (syncMode === 'unsaved') return 'Browser storage unavailable';
+  return syncMode === 'account' ? 'Saved to your Claude account' : 'Saved in this browser';
 }
-let lastKey = '', alertBox = '', recordCode = '', listFilter = '', restoreMsg = null;
+function statusHTML() {
+  const cur = curIdx(), L = currentLedger(), open = openCount();
+  return `<span>${esc(US)}</span><span>Day ${Math.min(state.day + 1, DAYS.length)} \u00b7 ${dayLabel(today())}</span><span>Signed in as ${esc(LEVELS[levelOf(cur) - 1].role)}</span>
+  <span>Cash at bank ${gbp(L.m.bank)}</span><span>${open} item${open === 1 ? '' : 's'} open</span><span class="right">${workStorageLabel()}</span>`;
+}
+let lastKey = '', alertBox = '', recordCode = '', journalId = '', listFilter = '', restoreMsg = null;
 const batch = {};
 const mobileLayout = window.matchMedia('(max-width:900px)');
 const menuToggle = document.getElementById('menu-toggle'), rail = document.getElementById('rail');
@@ -2290,15 +2929,15 @@ function render() {
   try { renderNow(); queueTableCheck(); } finally { rendering = false; }
 }
 function renderNow() {
-  const fn = { 'dashboard': dashboardHTML, 'inbox': deskHTML, 'all-tasks': allTasksHTML, 'customers': () => partiesHTML('c'), 'suppliers': () => partiesHTML('s'), 'aged-debtors': () => agedHTML('c'), 'aged-creditors': () => agedHTML('s'), 'audit-trail': auditHTML, 'record': recordHTML, 'stmt': () => partyDoc('stmt'), 'remit': () => partyDoc('remit'), 'batch-sales': () => batchHTML('sales'), 'batch-purchase': () => batchHTML('purchase'), 'backup': backupHTML, 'bank': bankHTML, 'bank-reconciliation': reconcileHTML, 'journals': daybookHTML, 'nominal-ledger': ledgerHTML, 'chart-of-accounts': chartHTML, 'products': productsHTML, 'month-end': monthEndHTML, 'year-end': yearEndHTML,
+  const fn = { 'dashboard': dashboardHTML, 'journey': journeyHTML, 'campaign': campaignHTML, 'account': accountHTML, 'inbox': deskHTML, 'all-tasks': allTasksHTML, 'customers': () => partiesHTML('c'), 'suppliers': () => partiesHTML('s'), 'aged-debtors': () => agedHTML('c'), 'aged-creditors': () => agedHTML('s'), 'audit-trail': auditHTML, 'sales-practice': salesPracticeHTML, 'journal-detail': journalDetailHTML, 'record': recordHTML, 'stmt': () => partyDoc('stmt'), 'remit': () => partyDoc('remit'), 'batch-sales': () => batchHTML('sales'), 'batch-purchase': () => batchHTML('purchase'), 'backup': backupHTML, 'bank': bankHTML, 'bank-reconciliation': reconcileHTML, 'may-bank-match': mayBankMatchHTML, 'journals': daybookHTML, 'nominal-ledger': ledgerHTML, 'chart-of-accounts': chartHTML, 'products': productsHTML, 'month-end': monthEndHTML, 'year-end': yearEndHTML,
     'trial-balance': trialBalanceHTML, 'profit-and-loss': () => statementsHTML('pl'), 'balance-sheet': () => statementsHTML('bs'), 'vat-return': vatHTML, 'company-file': companyHTML, 'progress': progressHTML, 'feedback': feedbackHTML, 'how': howHTML }[view] || dashboardHTML;
   const keep = mobileLayout.matches ? window.scrollY : main.scrollTop;
   if (!state.me) {
     const h = location.hash.replace('#', '');
-    rail.innerHTML = '<div class="pane links"><div class="ph">Links</div><nav aria-label="Pages"><a' + (h === 'how' || h === 'feedback' ? '' : ' class="on" aria-current="page"') + ' href="#inbox">Sign in</a><a' + (h === 'how' ? ' class="on" aria-current="page"' : '') + ' href="#how">How this works</a></nav></div>';
+    rail.innerHTML = '<div class="pane links"><div class="ph">Links</div><nav aria-label="Pages"><a' + (h === 'how' || h === 'feedback' ? '' : ' class="on" aria-current="page"') + ' href="#inbox">Start practice</a><a href="#account">Account</a><a' + (h === 'how' ? ' class="on" aria-current="page"' : '') + ' href="#how">How this works</a></nav></div>';
     document.getElementById('topbar').innerHTML = '<div class="selbar"><div class="crumb"><b>' + esc(US) + '</b></div><div class="tb-right"><span>Practice ledger</span></div></div>';
-    document.getElementById('statusbar').innerHTML = '<span>' + esc(US) + '</span><span>Not signed in</span><span class="right">' + (syncMode === 'account' ? 'Saved to your Claude account' : 'Saved in this browser') + '</span>';
-    main.innerHTML = '<div class="wrap">' + (alertBox ? '<div class="fb bad">' + esc(alertBox) + '</div>' : '') + (h === 'feedback' ? feedbackHTML() : h === 'how' ? howHTML() : welcomeHTML()) + '</div>';
+    document.getElementById('statusbar').innerHTML = '<span>' + esc(US) + '</span><span>Practice workspace</span><span class="right">' + (workStorageLabel()) + '</span>';
+    main.innerHTML = '<div class="wrap">' + (alertBox ? '<div class="fb bad">' + esc(alertBox) + '</div>' : '') + (h === 'feedback' ? feedbackHTML() : h === 'how' ? howHTML() : h === 'account' ? accountHTML() : welcomeHTML()) + '</div>';
     alertBox = '';
     const nm = document.getElementById('nm'); if (nm && !nameBox && !mobileLayout.matches) nm.focus();
     if (mobileLayout.matches && h !== lastKey) window.scrollTo(0, 0);
@@ -2311,7 +2950,7 @@ function renderNow() {
   document.getElementById('statusbar').innerHTML = statusHTML();
   main.innerHTML = `<div class="wrap">${alertBox ? `<div class="fb bad">${esc(alertBox)}</div>` : ''}${processHTML(moduleOf(view))}${html}</div>`;
   alertBox = '';
-  const key = view + ':' + (view === 'inbox' ? cursor : '');
+  const key = view + ':' + (view === 'inbox' ? cursor : view === 'journal-detail' ? journalId : view === 'campaign' ? campaignId : '');
   const nextScroll = key === lastKey ? keep : 0;
   if (mobileLayout.matches) window.scrollTo(0, nextScroll);
   else main.scrollTop = nextScroll;
@@ -2334,6 +2973,9 @@ function route() {
   if (h === 'feedback') feedbackLink.setAttribute('aria-current', 'page');
   else feedbackLink.removeAttribute('aria-current');
   if (h === 'feedback') view = 'feedback';
+  else if (h.startsWith('campaign-')) { campaignId = h.slice(9); view = 'campaign'; }
+  else if (h.startsWith('nominal-') && Object.hasOwn(ACC, h.slice(8))) { ledgerAcc = h.slice(8); view = 'nominal-ledger'; }
+  else if (h.startsWith('journal-')) { journalId = h.slice(8); view = 'journal-detail'; }
   else if (h.indexOf('record-') === 0) { recordCode = h.slice(7); view = 'record'; }
   else if (h.indexOf('stmt-') === 0) { recordCode = h.slice(5); view = 'stmt'; }
   else if (h.indexOf('remit-') === 0) { recordCode = h.slice(6); view = 'remit'; }
@@ -2343,25 +2985,33 @@ function route() {
 }
 
 /* ---------- actions ---------- */
-function complete(t) {
+function complete(t, lines) {
+  if (state.done[t.id]) return;
+  if (lines) state.journals.push(guidedPosting(t, lines, new Date().toISOString()));
   state.done[t.id] = { n: draft.tries + 1, r: draft.revealed ? 1 : 0, h: draft.helps.length };
   draft = null; saveLocal(); pushRemote(); render();
 }
 function postJournal(t) {
-  const rows = draft.rows.map((r, i) => ({ i, raw: String(r.acc || '').trim(), acc: resolveAcc(r.acc).code, dr: parseN(r.dr) || 0, cr: parseN(r.cr) || 0 })).filter(r => r.raw || r.dr || r.cr);
+  const rows = draft.rows.map((r, i) => ({
+    i, raw: String(r.acc || '').trim(), acc: resolveAcc(r.acc).code,
+    dr: String(r.dr || '').trim() ? parsePence(r.dr) : 0,
+    cr: String(r.cr || '').trim() ? parsePence(r.cr) : 0,
+  })).filter(r => r.raw || r.dr !== 0 || r.cr !== 0);
   draft.marks = null;
   const stop = msg => { draft.fb = ['bad', msg]; render(); };
   if (rows.length < 2) return stop('A journal needs at least two lines: one debit and one credit.');
   const bad = rows.find(r => !r.acc);
   if (bad) return stop(bad.raw ? `No single account matches "${esc(bad.raw)}". Type more of the name, or use the code.` : 'Name an account on every line you have filled in.');
-  if (rows.some(r => (r.dr > 0) === (r.cr > 0) || r.dr < 0 || r.cr < 0)) return stop('Each line needs a positive amount in either the debit column or the credit column, not both.');
+  if (rows.some(r => !Number.isFinite(r.dr) || !Number.isFinite(r.cr))) return stop('Enter each amount with no more than two decimal places.');
+  if (rows.some(r => (r.dr > 0) === (r.cr > 0))) return stop('Each line needs a positive amount in either the debit or the credit column, not both.');
   const dr = rows.reduce((s, r) => s + r.dr, 0), cr = rows.reduce((s, r) => s + r.cr, 0);
-  if (Math.abs(dr - cr) > 0.004) return stop(`Debits are ${gbp(dr)} and credits are ${gbp(cr)}. A journal has to balance before it can be posted.`);
-  const exp = {}, got = {};
-  t.lines.forEach(l => { exp[l[0]] = (exp[l[0]] || 0) + l[1] - l[2]; });
-  rows.forEach(r => { got[r.acc] = (got[r.acc] || 0) + r.dr - r.cr; });
-  const okAcc = c => exp[c] != null && Math.abs(exp[c] - got[c]) < 0.005;
-  if (Object.keys(exp).every(okAcc) && Object.keys(got).every(okAcc)) return complete(t);
+  if (dr !== cr) return stop(`Debits are ${gbp(dr / 100)} and credits are ${gbp(cr / 100)}. A journal has to balance before it can be posted.`);
+  const lines = normaliseJournal(rows.map(r => [r.acc, r.dr, r.cr]));
+  if (!lines) return stop('Use each account on only one side of this journal.');
+  if (journalMatches(lines, t.lines)) return complete(t, lines);
+  const got = new Map(lines.map(([code, debit, credit]) => [code, [debit, credit]]));
+  const exp = Object.fromEntries(t.lines.map(([code, debit, credit]) => [code, [debit, credit]]));
+  const okAcc = code => exp[code] && exp[code][0] === got.get(code)?.[0] && exp[code][1] === got.get(code)?.[1];
   draft.tries++;
   if (draft.tries === 1) { addHelp('Hint', esc(t.hint), 'hint'); draft.fb = ['bad', 'The journal balances, but it is not the right entry yet. Read the hint below.']; }
   else {
@@ -2373,6 +3023,10 @@ function postJournal(t) {
   render();
 }
 function checkFigures(t) {
+  if (t.id === 'm03' && !recCalc().done) {
+    draft.fb = ['hint', 'Finalize April in <a href="#bank-reconciliation">Bank reconciliation</a> before checking your figures.'];
+    return render();
+  }
   const L = ledgerAt(cursor); draft.marks = {}; let all = true, blank = false;
   t.fields.forEach(f => { const v = parseN(draft.vals[f.k]); if (isNaN(v)) { blank = true; all = false; draft.marks[f.k] = null; return; } const ok = Math.abs(v - f.a(L.m, L)) <= fieldTol(f); draft.marks[f.k] = ok ? 1 : 0; if (!ok) all = false; });
   if (blank && !Object.values(draft.marks).some(v => v === 0)) { draft.fb = ['bad', 'Fill in every figure before checking.']; return render(); }
@@ -2436,12 +3090,13 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const el = e.target, f = el.dataset.f;
   if (!el.isConnected) return;
-  if (f === 'rec') {
-    state.rec = state.rec || {}; if (el.checked) state.rec[el.dataset.k] = 1; else delete state.rec[el.dataset.k];
-    saveLocal(); pushRemote();
-    const tr = el.closest('tr'), sum = document.getElementById('recsum'), gap = document.getElementById('recgap');
-    if (tr && sum && gap) { tr.classList.toggle('matched', el.checked); sum.innerHTML = recSumHTML(); gap.innerHTML = recGapHTML(); }
-    else render();
+  if (f === 'rec-match') {
+    changeProgress(() => {
+      if (!el.isConnected) return;
+      selectRecMatch(el.dataset.k, el.value);
+      render();
+      document.getElementById(recFeedback ? 'rec-feedback' : el.id)?.focus();
+    });
   }
   else if (f === 'restore') doRestore(el.files && el.files[0]);
   else if (f && f.indexOf('b-') === 0) {
@@ -2453,6 +3108,8 @@ document.addEventListener('change', e => {
       const tot = document.querySelector('.totals'); if (tot) { const b2 = batch[kind]; const tn = b2.rows.reduce((a, x) => a + (parseN(x.net) || 0), 0), tv = b2.rows.reduce((a, x) => a + (parseN(x.vat) || 0), 0); tot.innerHTML = `<span>Net <b>${gbp(tn)}</b></span><span>VAT <b>${gbp(tv)}</b></span><span>Gross <b>${gbp(tn + tv)}</b></span>`; }
     }
   }
+  else if (f === 'statement-month' && Object.hasOwn(REPORT_MONTHS, el.value)) { reportMonth = el.value; render(); document.getElementById('statement-month')?.focus(); }
+  else if (f === 'ageing-date') { ageingDate = isAllocationDate(el.value) ? el.value : ''; render(); document.getElementById('ageing-date')?.focus(); }
   else if (f === 'ledger') { ledgerAcc = el.value; render(); }
   else if (f === 'filter') { listFilter = el.value; }
   else if (f === 'pick' && draft) draft.pick = +el.value;
@@ -2495,16 +3152,34 @@ document.addEventListener('mousedown', e => {
   const el = e.target.closest('[data-act="pickm"]');
   if (el) { e.preventDefault(); pickMatch(el); }
 });
+const progressActions = new Set(['rec-finalize', 'rec-reopen', 'post', 'check', 'answer', 'startday', 'nextday', 'setname', 'reset-yes']);
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-act]'); if (!el) return;
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = () => { if (el.isConnected) runAction(el); };
+  if (progressActions.has(el.dataset.act)) changeProgress(act);
+  else act();
+});
+function runAction(el) {
   const act = el.dataset.act, t = TASKS[cursor];
-  if (act === 'b-check') batchCheck(el.dataset.kind);
+  if (act === 'portfolio') downloadPortfolio();
+  else if (act === 'account-register-link' || act === 'account-signin-link') { accountMode = act === 'account-register-link' ? 'register' : 'sign-in'; accountMessage = ''; }
+  else if (act.startsWith('account-')) accountAction(act);
+  else if (act === 'b-check') batchCheck(el.dataset.kind);
   else if (act === 'b-add') { batch[el.dataset.kind].rows.push(newBatchRow()); render(); }
   else if (act === 'b-clear') { batch[el.dataset.kind] = null; render(); }
   else if (act === 'backup') doBackup();
   else if (act === 'flt-clear') { listFilter = ''; render(); }
   else if (act === 'csv') downloadCSV(el.dataset.name);
-  else if (act === 'rec-clear') { state.rec = {}; saveLocal(); pushRemote(); render(); }
+  else if (act === 'rec-finalize' || act === 'rec-reopen') {
+    if (act === 'rec-reopen' && campaignStarted()) return;
+    const c = recCalc();
+    if (act === 'rec-finalize' ? c.ready && !c.done : c.done) {
+      updateRec(c.matches, act === 'rec-finalize');
+      render();
+      document.getElementById('rec-status')?.focus();
+    }
+  }
   else if (act === 'ask') askSend(t, (document.getElementById('chat-input') || {}).value);
   else if (act === 'ask-chip') askSend(t, el.dataset.q);
   else if (act === 'help-hint') helpHint(t);
@@ -2531,14 +3206,25 @@ document.addEventListener('click', e => {
   }
   else if (act === 'reset') { confirmReset = true; render(); }
   else if (act === 'reset-no') { confirmReset = false; render(); }
-  else if (act === 'reset-yes') { const keepMe = state.me; state = { done: {}, rec: {}, day: 0, opened: {}, me: keepMe }; evening = false; draft = null; cursor = null; confirmReset = false; saveLocal(); pushRemote(); location.hash = 'dashboard'; render(); }
-});
+  else if (act === 'reset-yes') { const keepMe = state.me; state = { done: {}, journals: [], allocations: [], mayBankMatches: [], campaign: {}, rec: {}, day: 0, opened: {}, me: keepMe }; evening = false; draft = null; cursor = null; confirmReset = false; saveLocal(); pushRemote(); location.hash = 'dashboard'; render(); }
+}
+const progressForms = new Map([
+  ['sales-posting-form', submitSalesPosting], ['may-bank-match-form', submitMayBankMatch],
+  ['reverse-posting-form', submitReversal], ['contact-allocation', submitAllocation], ['campaign-form', submitCampaign],
+]);
 document.addEventListener('submit', e => {
-  if (e.target.id === 'feedback-form') { e.preventDefault(); sendFeedback(); }
+  const form = e.target;
+  if (form.id === 'account-form') { e.preventDefault(); submitAccount(form); return; }
+  if (form.id === 'feedback-form') { e.preventDefault(); sendFeedback(); return; }
+  const submit = progressForms.get(form.id);
+  if (!submit) return;
+  e.preventDefault();
+  changeProgress(() => { if (form.isConnected) submit(form); });
 });
 window.addEventListener('hashchange', route);
-window.addEventListener('online', recordAccess);
-loadLocal(); initSample(); route(); recordAccess(); initRemote();
+window.addEventListener('online', () => { recordAccess(); if (accountSession) queueAccountSave(); });
+loadLocal(); initSample(); route(); recordAccess();
+initWorkspaceAccount().then(() => { if (!accountSession) initRemote(); });
 
 </script>
 </body>
