@@ -1,44 +1,21 @@
-import type { Config } from '@netlify/server';
+import { getContext, type Config } from '@netlify/server';
 import { sql } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { feedback, visitors } from '../../db/schema.ts';
+import { createAccountHandler } from './accounts.ts';
+import { cleanText, isJSON, readPayload, reply } from './http.ts';
 
 const visitorId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
-const maxBodySize = 32768;
-
-function reply(status: number, headers = {}) {
-  return new Response(null, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
-}
-
-async function readPayload(request: Request): Promise<unknown> {
-  if (!request.body) return null;
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let body = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) return JSON.parse(body + decoder.decode());
-    bytes += value.byteLength;
-    if (bytes > maxBodySize) {
-      await reader.cancel();
-      throw new RangeError();
-    }
-    body += decoder.decode(value, { stream: true });
-  }
-}
-
-function cleanText(value: unknown, maxLength: number) {
-  if (typeof value !== 'string') return null;
-  const text = value.trim().toWellFormed();
-  return text.length <= maxLength && !text.includes('\0') ? text : null;
-}
+const handleAccount = createAccountHandler(db);
 
 export default async function handle(request: Request) {
   const path = new URL(request.url).pathname.replace(/\/$/, '');
+  if (path.startsWith('/api/account/') || path === '/api/workspace') {
+    return handleAccount(request, path, getContext().ip);
+  }
   if (path !== '/api/visit' && path !== '/api/feedback') return reply(404);
   if (request.method !== 'POST') return reply(405, { Allow: 'POST' });
-  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return reply(415);
+  if (!isJSON(request)) return reply(415);
 
   let payload: unknown;
   try {
