@@ -1,0 +1,2245 @@
+From 51ac0ac8110a4872c5d3006ddb30d71a8537d00d Mon Sep 17 00:00:00 2001
+From: Vinay Maurya <vinaypctebcom2019b@gmail.com>
+Date: Sat, 5 Dec 2026 03:32:11 +0000
+Subject: [PATCH] Build top-navigation accounting workspaces
+
+---
+ README.md                      |   6 +-
+ public/campaign.js             |   2 +-
+ public/index.html              | 473 ++++++++++++---------------------
+ public/invoices.js             |   2 +-
+ public/ledger-bank-stock-ui.js | 290 ++++++++++++++++++++
+ public/ledger-reports-ui.js    | 321 ++++++++++++++++++++++
+ public/ledger-trade-ui.js      | 381 ++++++++++++++++++++++++++
+ public/ledger-workspace-ui.js  | 148 +++++++++++
+ public/workspace.css           | 280 +++++++++++++++++++
+ tests/bookkeeping.test.mjs     |   2 +-
+ 10 files changed, 1597 insertions(+), 308 deletions(-)
+ create mode 100644 public/ledger-bank-stock-ui.js
+ create mode 100644 public/ledger-reports-ui.js
+ create mode 100644 public/ledger-trade-ui.js
+ create mode 100644 public/ledger-workspace-ui.js
+ create mode 100644 public/workspace.css
+
+diff --git a/README.md b/README.md
+index dc5bc47..e646fb1 100644
+--- a/README.md
++++ b/README.md
+@@ -36,17 +36,17 @@ The journey uses fictional transactions and simulated approvals. VAT worksheets
+ 
+ ## Day-to-day bookkeeping
+ 
+-Open **Daily tasks → Daily bookkeeping**, **Customers → Sales invoices**, or **Suppliers → Purchase invoices**. The April registers contain 13 source invoices, credit notes, and paid VAT bills. Read the document, enter its party, reference, date, nominal code, VAT treatment, net/VAT/total amounts and settlement account, then post it. The form records the original daily task once, so invoices flow through the same ledger, contact balances, VAT, reports, audit trail and saved workspace. Future documents arrive with the company calendar. The separate coding worksheets remain practice worksheets.
++Open **Inbox → Daily bookkeeping**, **Sales → Post invoice**, or **Purchases → Post bill**. The April registers contain 13 source invoices, credit notes, and paid VAT bills. Read the document, enter its party, reference, date, nominal code, VAT treatment, net/VAT/total amounts and settlement account, then post it. The form records the original daily task once, so invoices flow through the same ledger, contact balances, VAT, reports, audit trail and saved workspace. Future documents arrive with the company calendar. The separate coding worksheets remain practice worksheets.
+ 
+ **Bank → April reconciliation** matches the independent statement to the cash book. It links missing items back to their source tasks and distinguishes the two unpresented cheques from missing postings.
+ 
+-**Suppliers → Statement reconciliation** contains independently authored Calder and Tameside statements at 30 April. Match invoices, credit notes and payments by reference, date, amount and direction. Calder agrees at £9,600. Tameside's £7,800 statement less a £2,000 payment in transit agrees to £5,800 in the purchase ledger. Checks cannot finalize with missing documents, duplicate matches or unexplained differences. Reconciliation evidence is saved in the existing progress record and included in backups; no new database migration is needed.
++**Purchases → Reconcile supplier statements** contains independently authored Calder and Tameside statements at 30 April. Match invoices, credit notes and payments by reference, date, amount and direction. Calder agrees at £9,600. Tameside's £7,800 statement less a £2,000 payment in transit agrees to £5,800 in the purchase ledger. Checks cannot finalize with missing documents, duplicate matches or unexplained differences. Reconciliation evidence is saved in the existing progress record and included in backups; no new database migration is needed.
+ 
+ Run `npm test` for invoice validation, posting integrity, reconciliation differences, saved-progress compatibility and app integration checks. These remain fictional practice documents; the app does not send invoices or move money.
+ 
+ ## Large organisation practice
+ 
+-Open **Organisation operations → Large organisation workspace** for a separate six-site regional wholesale scenario. It includes 8 departments, 240 staff records, 120 customers, 48 suppliers, 96 products, 720 July invoices (432 sales and 288 purchases), 576 settlements and bank statement entries, 48 supplier statements, and 12 finance procedures. Orders link to goods receipts or despatches and then to invoices and settlements. All names and contacts are synthetic.
++Open **Company → Large organisation workspace** for a separate six-site regional wholesale scenario. It includes 8 departments, 240 staff records, 120 customers, 48 suppliers, 96 products, 720 July invoices (432 sales and 288 purchases), 576 settlements and bank statement entries, 48 supplier statements, and 12 finance procedures. Orders link to goods receipts or despatches and then to invoices and settlements. All names and contacts are synthetic.
+ 
+ The handover starts with 576 invoices and 396 settlements already recorded. Learners process the remaining documents, record linked payments, match exact bank entries and agree supplier statements. A separate balanced practice ledger derives bank, receivables, payables and VAT balances. The source packet closes at £1,620,022.67 in the bank when every settlement is posted. Product and staff records provide operating context; the pack does not claim to post a complete payroll or inventory valuation.
+ 
+diff --git a/public/campaign.js b/public/campaign.js
+index f306dec..3a80acd 100644
+--- a/public/campaign.js
++++ b/public/campaign.js
+@@ -182,7 +182,7 @@ function campaignHTML() {
+     <p>${esc(step.summary)}</p>
+     ${step.render(campaignContext())}
+     <p id="campaign-message" role="status"></p>
+-    <div class="actions"><button type="submit" class="btn primary">Save and continue</button><a class="btn" href="#journey">Work queue</a></div>
++    <div class="actions"><button type="submit" class="btn primary">Save and continue</button><a class="btn" href="#inbox">Work queue</a></div>
+   </form>`;
+ }
+ function downloadPortfolio() {
+diff --git a/public/index.html b/public/index.html
+index cd75359..6c0d36c 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -8,7 +8,6 @@
+ <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+ <style>
+ :root{
+-  /* Layout idea: a ledger desk. Left rail = the firm and your progress; right = one document and one working sheet, ruled like ledger paper. */
+   --paper:#eef3ee; --sheet:#fbfdfb; --ink:#13241c; --muted:#5a6c62; --rule:#c9d6cd; --rule-soft:#dfe8e2;
+   --accent:#0d6a4c; --accent-ink:#ffffff; --accent-soft:#d9ece3;
+   --red:#b02a20; --red-soft:#f7e1de; --amber:#8a5a00; --amber-soft:#f6ead0; --good:#0d6a4c; --good-soft:#d9ece3;
+@@ -46,26 +45,9 @@ p{margin:0}
+ :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+ .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ 
+-#app{display:grid;grid-template-columns:208px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100%}
+-.appbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;background:var(--rail);color:var(--rail-ink);padding:7px 14px;border-bottom:1px solid var(--rail-line)}
+-.appbar b{font-size:14px;font-weight:600}
+-.appbar span{color:var(--rail-muted);font-size:12px}
+-.feedback-link{display:inline-flex;align-items:center;justify-content:center;gap:8px;margin-left:auto;padding:6px 12px;border:1px solid #9ecdb7;border-radius:4px;background:#d9ece3;color:#163c2d;font-size:13px;font-weight:600;text-decoration:none}
+-.feedback-link:hover,.feedback-link[aria-current="page"]{background:#bfe4d2}
+-.feedback-link:focus-visible{outline-color:var(--rail-ink)}
+-.feedback-link svg{width:17px;height:17px;flex:none}
++#app{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100%}
+ .statusbar{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:16px;align-items:center;background:var(--sheet);border-top:1px solid var(--rule);padding:5px 14px;font-size:12px;color:var(--muted)}
+ .statusbar .right{margin-left:auto}
+-.col{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
+-.topbar{background:var(--sheet);border-bottom:1px solid var(--rule)}
+-.selbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 16px;padding:7px 18px}
+-.crumb{display:flex;gap:7px;align-items:center;color:var(--muted);font-size:13.5px}.crumb b{color:var(--ink);font-weight:600}
+-.tb-right{display:flex;flex-wrap:wrap;gap:16px;align-items:center;font-size:12px;color:var(--muted)}
+-.tb-right b{color:var(--ink);font-weight:600}
+-.rail{background:var(--rail);color:var(--rail-ink);display:flex;flex-direction:column;overflow-y:auto;border-right:1px solid var(--rail-line)}
+-.pane{display:flex;flex-direction:column}
+-.pane.links{flex:1}
+-.pane.mods{border-top:1px solid var(--rail-line);margin-top:auto}
+ .ph{font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--rail-muted);padding:9px 12px 5px;font-weight:600}
+ .firm{display:flex;flex-direction:column;gap:2px}
+ .firm b{font-family:var(--display);font-size:18px;font-weight:700;line-height:1.15}
+@@ -243,9 +225,6 @@ td input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);cursor
+ :root{--stripe:rgba(19,36,28,.035)}
+ @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--stripe:rgba(255,255,255,.035)}}
+ :root[data-theme="dark"]{--stripe:rgba(255,255,255,.035)}
+-.process{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:var(--sheet);border:1px solid var(--rule);border-radius:3px;padding:9px 14px}
+-.process .ph{padding:0;white-space:nowrap}
+-.process .flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+ .step{font-size:12.5px;padding:4px 10px;border:1px solid var(--rule);border-radius:3px;background:var(--paper);color:var(--muted);text-decoration:none;white-space:nowrap}
+ a.step{color:var(--accent);border-color:var(--accent-soft);background:var(--accent-soft);font-weight:500}
+ a.step:hover{border-color:var(--accent)}
+@@ -326,27 +305,11 @@ a.btn{text-decoration:none;display:inline-block}
+ a.btn { text-decoration: none; display: inline-block; }
+ 
+ .welcome-note{font-size:12px}
+-.menu-toggle,.amount-label,.mobile-nav-guide{display:none}
++.amount-label{display:none}
+ 
+ @media (max-width:900px){
+   body{font-size:16px;overflow-wrap:anywhere}
+   #app{display:flex;flex-direction:column;height:auto;min-height:100%}
+-  .appbar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px;padding:10px 14px}
+-  .appbar b,.appbar span{grid-column:1}
+-  .appbar b{font-size:16px}
+-  .feedback-link{grid-column:1/-1;margin:6px 0 0;min-height:44px}
+-  .menu-toggle{grid-area:1/2/span 2;display:inline-flex;align-items:center;gap:8px;min-width:44px;min-height:44px;padding:6px 10px;border:1px solid var(--rail-muted);border-radius:3px;background:transparent;cursor:pointer}
+-  .menu-toggle svg{width:18px;height:18px}
+-  .menu-toggle[aria-expanded="true"] svg{transform:rotate(180deg)}
+-  .menu-toggle:focus-visible,.rail a:focus-visible{outline-color:var(--rail-ink);outline-offset:-3px}
+-  .rail{border-right:0;border-bottom:1px solid var(--rail-line);max-height:50vh;max-height:50svh}
+-  .rail:not(.is-open){display:none}
+-  .pane.links{flex:none}
+-  .pane.mods{margin-top:0}
+-  .rail nav a{font-size:16px;min-width:44px;min-height:44px}
+-  .col{height:auto;flex:1}
+-  .selbar{padding:8px 14px}
+-  .tb-right{gap:2px 14px}
+   main{overflow:visible;min-width:0;padding:14px 14px 32px}
+   .statusbar{gap:6px 14px}
+   .statusbar .right{margin-left:0}
+@@ -365,8 +328,6 @@ a.btn { text-decoration: none; display: inline-block; }
+   .scroll:focus-visible{outline-offset:-2px}
+   .tasklist tr.open{height:44px}
+   .tasklist tr.open td{vertical-align:middle}
+-  .desktop-nav-guide{display:none}
+-  .mobile-nav-guide{display:block}
+   :is(img,svg,video,canvas){max-width:100%;height:auto}
+   :is(iframe,embed,object){max-width:100%}
+   h2{font-size:18px}
+@@ -399,15 +360,32 @@ a.btn { text-decoration: none; display: inline-block; }
+ }
+ 
+ </style>
++<link rel="stylesheet" href="workspace.css">
+ </head>
+ <body>
+ <div id="app">
+-  <div class="appbar">
+-    <b>Kestrel Lane Homeware Ltd</b><span>Practice ledger · fictional company</span>
+-    <button type="button" class="menu-toggle" id="menu-toggle" aria-controls="rail" aria-expanded="false">Menu <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+-    <a class="feedback-link" id="feedback-link" href="#feedback"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 4.5h12v8H9l-4 3v-3H4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M7 8.5h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Give feedback</a>
+-  </div>
+-  <aside class="rail" id="rail"></aside><div class="col"><header class="topbar" id="topbar"></header><main id="main"></main></div><footer class="statusbar" id="statusbar"></footer>
++  <header class="appbar">
++    <a class="workspace-brand" href="#dashboard">Kestrel Lane</a>
++    <nav class="primary-nav" id="primary-nav" aria-label="Main navigation"></nav>
++    <div class="appbar-tools">
++      <time id="workspace-date" hidden></time>
++      <details class="workspace-menu" id="workspace-menu">
++        <summary>Company</summary>
++        <nav aria-label="Company menu">
++          <a href="#journey" data-account-required>Company journey</a>
++          <a href="#organisation" data-account-required>Large organisation workspace</a>
++          <a href="#company-file" data-account-required>Company file</a>
++          <a href="#progress" data-account-required>Your progress</a>
++          <a href="#backup" data-account-required>Backup and restore</a>
++          <a href="#account" data-account-required>Your account</a>
++          <a href="#how">How it works</a>
++          <a id="feedback-link" href="#feedback">Give feedback</a>
++        </nav>
++      </details>
++    </div>
++  </header>
++  <main id="main"></main>
++  <footer class="statusbar" id="statusbar"></footer>
+ </div>
+ <script src="campaign-operations.js"></script>
+ <script src="campaign-purchasing.js"></script>
+@@ -419,6 +397,10 @@ a.btn { text-decoration: none; display: inline-block; }
+ <script src="bookkeeping.js"></script>
+ <script src="organisation-data.js"></script>
+ <script src="organisation.js"></script>
++<script src="ledger-workspace-ui.js"></script>
++<script src="ledger-trade-ui.js"></script>
++<script src="ledger-bank-stock-ui.js"></script>
++<script src="ledger-reports-ui.js"></script>
+ <script>
+ /* Kestrel Lane Homeware Ltd: chart of accounts, tasks and ledger maths. Pure data and functions. */
+ const gbp = (n, dp = 2) => {
+@@ -1245,28 +1227,34 @@ const VISITOR_KEY = 'kestrel-lane-trial-visitor';
+ let state = { done: {}, journals: [], allocations: [], mayBankMatches: [], campaign: {}, rec: {}, day: 0, opened: {}, me: null };
+ let view = 'dashboard', cursor = null, draft = null, ledgerAcc = '1200', confirmReset = false, syncMode = 'browser';
+ const MODULES = [
+-  { id: 'organisation', name: 'Organisation operations', links: [['organisation', 'Large organisation workspace']] },
+-  { id: 'home', name: 'Company overview', links: [['dashboard', 'Overview'], ['journey', 'Company journey']] },
+-  { id: 'tasks', name: 'Daily tasks', links: [['inbox', 'Inbox'], ['bookkeeping', 'Daily bookkeeping'], ['all-tasks', 'Task list']],
+-    process: [['Read the document', 'inbox'], ['Decide the entry', ''], ['Post it', ''], ['Check the ledger', 'trial-balance']] },
+-  { id: 'customers', name: 'Customers', links: [['customers', 'Customer list'], ['sales-invoices', 'Sales invoices'], ['batch-sales', 'Coding practice'], ['sales-practice', 'Sales and receipts'], ['aged-debtors', 'Aged debtors']],
+-    process: [['Sales invoice', 'sales-invoices'], ['Goods despatched', ''], ['Customer receipt', ''], ['Allocate', 'customers'], ['Aged debtors', 'aged-debtors']] },
+-  { id: 'suppliers', name: 'Suppliers', links: [['suppliers', 'Supplier list'], ['purchase-invoices', 'Purchase invoices'], ['supplier-statements', 'Statement reconciliation'], ['batch-purchase', 'Coding practice'], ['aged-creditors', 'Aged creditors']],
+-    process: [['Order placed', ''], ['Supplier invoice', 'purchase-invoices'], ['Payment run', 'inbox'], ['Statement reconciliation', 'supplier-statements'], ['Aged creditors', 'aged-creditors']] },
+-  { id: 'bank', name: 'Bank', links: [['bank', 'Bank accounts'], ['bank-reconciliation', 'April reconciliation'], ['may-bank-match', 'May statement sample']],
+-    process: [['Statement arrives', 'bank-reconciliation'], ['Post missing items', 'inbox'], ['Match entries', 'bank-reconciliation'], ['Explain the gap', 'bank-reconciliation']] },
+-  { id: 'products', name: 'Products', links: [['products', 'Product records']],
+-    process: [['Supplier invoice', 'suppliers'], ['Goods into stock', 'products'], ['Sold to a customer', 'customers'], ['Stock count', 'products'], ['Closing value', 'balance-sheet']] },
+-  { id: 'period', name: 'Period end', links: [['month-end', 'Month end'], ['year-end', 'Year end']],
+-    process: [['Post everything', 'inbox'], ['Reconcile', 'bank-reconciliation'], ['Adjust', 'inbox'], ['Report', 'profit-and-loss'], ['Close the period', 'month-end']] },
+-  { id: 'nominal', name: 'Nominal ledger', links: [['journals', 'Journals'], ['nominal-ledger', 'Nominal records'], ['chart-of-accounts', 'Nominal codes']],
+-    process: [['Journals', 'journals'], ['Account activity', 'nominal-ledger'], ['Trial balance', 'trial-balance']] },
+-  { id: 'financials', name: 'Financials', links: [['trial-balance', 'Trial balance'], ['profit-and-loss', 'Profit and loss'], ['balance-sheet', 'Balance sheet'], ['vat-return', 'VAT return'], ['audit-trail', 'Audit trail']],
+-    process: [['Audit trail', 'audit-trail'], ['Trial balance', 'trial-balance'], ['Profit and loss', 'profit-and-loss'], ['Balance sheet', 'balance-sheet'], ['VAT return', 'vat-return']] },
+-  { id: 'company', name: 'Company', links: [['how', 'How this works'], ['company-file', 'Company file'], ['progress', 'Your progress'], ['backup', 'Backup and restore'], ['account', 'Your account']] },
++  { id: 'organisation', links: [['organisation', 'Large organisation workspace']] },
++  { id: 'home', links: [['dashboard', 'Overview'], ['journey', 'Company journey']] },
++  { id: 'tasks', links: [['inbox', 'Inbox'], ['bookkeeping', 'Daily bookkeeping'], ['workbench', 'April daily work'], ['all-tasks', 'All guided tasks']] },
++  { id: 'customers', links: [['sales', 'Sales'], ['sales-invoices', 'Invoice register'], ['customers', 'Customers'], ['sales-credits', 'Credit notes'], ['sales-receipts', 'Receipts'],
++    ['batch-sales', 'Batch invoices'], ['sales-practice', 'Sales and receipts'], ['aged-debtors', 'Aged debtors']] },
++  { id: 'suppliers', links: [['purchases', 'Purchases'], ['purchase-invoices', 'Invoice register'], ['supplier-statements', 'Statement reconciliation'], ['purchase-orders', 'Purchase orders'], ['goods-received', 'Goods received'], ['supplier-payments', 'Payments'],
++    ['suppliers', 'Suppliers'], ['batch-purchase', 'Batch invoices'], ['aged-creditors', 'Aged creditors']] },
++  { id: 'bank', links: [['bank', 'Bank'], ['bank-reconciliation', 'April reconciliation'], ['may-bank-match', 'May statement sample']] },
++  { id: 'products', links: [['products', 'Stock'], ['stock-movements', 'Movements'], ['stock-count', 'Stock count']] },
++  { id: 'financials', links: [['profit-and-loss', 'Reports'], ['balance-sheet', 'Balance sheet'], ['trial-balance', 'Trial balance'], ['vat-return', 'VAT return'],
++    ['audit-trail', 'Audit trail'], ['journals', 'Journals'], ['nominal-ledger', 'Nominal ledger'], ['chart-of-accounts', 'Chart of accounts'],
++    ['month-end', 'Month end'], ['year-end', 'Year end']] },
++  { id: 'company', links: [['how', 'How it works'], ['company-file', 'Company file'], ['progress', 'Your progress'], ['backup', 'Backup and restore'], ['account', 'Your account']] },
+ ];
+-const VIEWS = MODULES.flatMap(m => m.links);
+-const moduleOf = v => MODULES.find(m => m.links.some(l => l[0] === (v === 'invoice-entry' ? (invoiceTask(GUIDED_JOURNALS.get(invoiceId)) === 'sales' ? 'sales-invoices' : 'purchase-invoices') : v === 'journal-detail' ? 'audit-trail' : v === 'campaign' ? 'journey' : v))) || (['record', 'stmt', 'remit'].includes(v) ? MODULES.find(m => m.id === ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).kind === 'c' ? 'customers' : 'suppliers')) : null) || MODULES[0];
++const VIEWS = MODULES.flatMap(module => module.links);
++const moduleOf = v => {
++  if (v === 'invoice-entry') {
++    const isSale = invoiceTask(GUIDED_JOURNALS.get(invoiceId)) === 'sales';
++    return MODULES.find(module => module.id === (isSale ? 'customers' : 'suppliers'));
++  }
++  if (v === 'campaign') return MODULES.find(module => module.id === 'tasks');
++  if (v === 'journal-detail') return MODULES.find(module => module.id === 'financials');
++  if (['record', 'stmt', 'remit'].includes(v)) {
++    const party = PARTIES.find(p => p.code.toLowerCase() === recordCode);
++    return MODULES.find(module => module.id === (party?.kind === 's' ? 'suppliers' : 'customers'));
++  }
++  return MODULES.find(module => module.links.some(([route]) => route === v));
++};
+ const viewLabel = v => v === 'invoice-entry' ? 'Invoice posting' : v === 'campaign' ? 'Company journey' : v === 'journal-detail' ? 'Journal detail' : ['record', 'stmt', 'remit'].includes(v) ? ((PARTIES.find(p => p.code.toLowerCase() === recordCode) || {}).name || 'Record') + (v === 'stmt' ? ', statement' : v === 'remit' ? ', remittance' : '') : (VIEWS.find(l => l[0] === v) || ['', ''])[1];
+ 
+ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+@@ -1763,11 +1751,11 @@ function dayQueueHTML(cur, over) {
+ }
+ function howHTML() {
+   const fresh = !count(state.done) && !state.day;
+-  return title('How this works', fresh ? 'Five minutes of reading before you start. You will not need it again.' : 'The walkthrough, if you want it again.') + `
++  return title('How this works', fresh ? 'Five minutes of reading before you start. You can return here whenever you need it.' : 'The walkthrough, if you want it again.') + `
+   <div class="sheet prose guide">
+     <h2>What this is</h2>
+     <p>Kestrel Lane Homeware Ltd is a made-up wholesaler in Bury that sells kitchenware and home goods to independent shops. It does not exist. Its customers, suppliers, bank and staff were all invented so that you can run its finance department without anyone's real money being involved.</p>
+-    <p>You are its finance assistant, starting on the day the company opens its books. Over a simulated month and a half you post everything that happens, close April, and then answer the directors' questions about what the figures mean. Nothing is timed and nothing can be broken.</p>
++    <p>You are its finance assistant, starting on the day the company opens its books. You open the books in April, work through trading and close in May and June, then make a recommendation to the directors. Nothing is timed and nothing can be broken.</p>
+ 
+     <h2>How a day works</h2>
+     <p>Each day starts with a short briefing: what is in today, what you did not finish yesterday, and what the bank looks like. Press <b>Start the day</b> and the first document opens.</p>
+@@ -1795,16 +1783,15 @@ function howHTML() {
+     ${askState === 'ready' ? '<p>You can also ask a question about each task in the chat below the hints.</p>' : ''}
+ 
+     <h2>Finding your way around</h2>
+-    <p class="desktop-nav-guide">The left side has two panes. The lower one lists the modules, which are the parts of the finance system. The upper one lists the pages inside whichever module you are in.</p>
+-    <p class="mobile-nav-guide">Use the Menu button to find the available modules and the pages inside whichever module you are in.</p>
++    <p>Use the top menu to open the Inbox, Sales, Purchases, Bank, Stock or Reports. The tabs beneath each page heading show related views.</p>
+     <ul>
+-      <li><b>Daily tasks</b> is where the work is.</li>
+-      <li><b>Customers</b> and <b>Suppliers</b> hold the individual accounts, their balances and the aged analysis.</li>
+-      <li><b>Bank</b> holds the statement and the reconciliation.</li>
+-      <li><b>Nominal ledger</b> is every account and every posting that has been made.</li>
+-      <li><b>Financials</b> is the trial balance, the profit and loss account, the balance sheet, the VAT return and the audit trail. Some of these stay locked until you have built them.</li>
+-      <li><b>Company</b> holds the background notes, your progress and the reset.</li>
++      <li><b>Inbox</b> holds your current and completed work. Open a task to see its source documents and worksheet.</li>
++      <li><b>Sales</b> and <b>Purchases</b> show customers, suppliers, invoices, receipts and payments.</li>
++      <li><b>Bank</b> holds the statement and reconciliation. <b>Stock</b> shows unit movements and stock counts.</li>
++      <li><b>Reports</b> shows the trial balance, profit and loss, balance sheet, VAT return and audit trail.</li>
++      <li><b>Company</b> holds the journey, background notes and backup controls.</li>
+     </ul>
++
+     <p>You can leave a task part-finished, go and look at anything, and come back. Your work is still there.</p>
+ 
+     <h2>Tell the author what is wrong</h2>
+@@ -1815,16 +1802,21 @@ function howHTML() {
+   <span class="quiet">${fresh ? 'You can come back to this page at any time under Company.' : 'This page stays under Company if you need it again.'}</span></div></div>`;
+ }
+ function welcomeHTML() {
+-  return title('Welcome to ' + esc(US), 'Run the finance desk of a fictional UK wholesaler from its first bank posting to a recommendation to the directors.') +
+-    `<section class="sheet prose"><h2>Start your company on Day 1</h2>
+-      <p>Start with empty books and your first bank advice. Work through bookkeeping, purchasing, stock, payroll, the month-end close, and the VAT quarter in one company.</p>
+-      <div class="actions"><a class="btn primary" href="#account" data-act="account-register-link">Create account</a><a class="btn" href="#account" data-act="account-signin-link">Sign in</a><a class="btn ghost" href="#how">How it works</a></div>
+-    </section>
+-    <section class="sheet prose"><h2>Try it in this browser</h2>
+-      <p>Guest practice uses browser storage. The trial records opens and the first name you enter.</p>
+-      <div class="namerow"><input id="nm" data-f="nm" maxlength="40" autocomplete="given-name" placeholder="Your first name" value="${esc(nameBox)}" aria-label="Your first name">
+-      <button class="btn" data-act="setname">Start working</button></div>
+-    </section>`;
++  return `<div class="module-page">
++    <div class="welcome-copy"><h1>Run the books from Day 1</h1>
++      <p class="quiet">Practice accounting by running the finance desk of a fictional UK wholesaler, from its first bank posting to a recommendation to the directors.</p></div>
++    <div class="module-grid equal">
++      <section class="module-panel"><h2>Start your company</h2>
++        <p>Open the books, post the founders’ investment, and work through to the quarterly reports. Create an account to save your progress across devices.</p>
++        <div class="actions"><a class="btn primary" href="#account" data-act="account-register-link">Start Day 1</a><a class="btn" href="#account" data-act="account-signin-link">Sign in</a></div>
++      </section>
++      <section class="module-panel"><h2>Try as a guest</h2>
++        <p>Guest practice saves work in this browser. The trial records opens and the first name you enter.</p>
++        <div class="namerow"><input id="nm" data-f="nm" maxlength="40" autocomplete="given-name" placeholder="Your first name" value="${esc(nameBox)}" aria-label="Your first name">
++        <button class="btn" data-act="setname">Start working</button></div>
++      </section>
++    </div>
++  </div>`;
+ }
+ function feedbackHTML() {
+   const [status, message] = fbMsg || [], busy = status === 'busy';
+@@ -1885,7 +1877,8 @@ function deskHTML() {
+   const cur = curIdx(), end = cur >= TASKS.length;
+   if (cursor != null && cursor >= TASKS.length) return finishedHTML();
+   if (!state.me) return welcomeHTML();
+-  if (!end && !state.opened[state.day]) { evening = false; return morningHTML(); }
++  const reviewing = Boolean(state.done[TASKS[cursor]?.id]);
++  if (!end && !state.opened[state.day] && !reviewing) { evening = false; return morningHTML(); }
+   if (evening) return eveningHTML();
+   const lim = end ? TASKS.length - 1 : TASKS[cur].date > today() ? cur - 1 : cur;
+   const nxtLim = end ? TASKS.length : lim;
+@@ -1894,7 +1887,6 @@ function deskHTML() {
+   const t = TASKS[cursor], done = !!state.done[t.id];
+   if (!done && (!draft || draft.id !== t.id)) draft = newDraft(t);
+   const work = done ? doneHTML(t, cursor) : invoiceTask(t) ? `<h2>${invoiceTask(t) === 'sales' ? 'Sales' : 'Purchase'} invoice posting</h2><p>Use the document to enter the invoice details, account coding and VAT. Posting it completes this inbox item and updates the company books.</p><a class="btn primary" href="#invoice-${t.id}">Open invoice entry</a>` : t.kind === 'journal' ? journalFormHTML(t) : t.kind === 'numeric' ? numericFormHTML(t) : choiceFormHTML(t);
+-  const first = '';
+   const dayOver = end || TASKS[cur].date > today();
+   return `<div class="head"><div><div class="meta"><span class="chip">Level ${t.level} · ${esc(LEVELS[t.level - 1].name)}</span><span>${fmtDate(t.date)}</span>${t.date < today() ? '<span class="chip grey">Overdue</span>' : ''}${done ? '<span class="chip done">Done</span>' : ''}</div>
+   <h1>${esc(t.title)}</h1></div><div class="pager">${done ? '' : '<span class="pagernote">Finish this task to move on</span>'}<button class="btn small" data-act="prev" ${cursor === 0 ? 'disabled' : ''}>Previous</button><button class="btn small" data-act="fwd" ${cursor >= nxtLim ? 'disabled' : ''}>Next</button></div></div>
+@@ -1944,47 +1936,12 @@ function ledgerHTML() {
+     card + `<div class="sheet"><div class="jform" style="max-width:420px"><label class="lab" for="ledger-acc">Account</label><select id="ledger-acc" data-f="ledger">${used.map(a => `<option value="${a[0]}"${a[0] === ledgerAcc ? ' selected' : ''}>${a[0]} ${esc(a[1])}</option>`).join('')}</select></div>
+     <div class="scroll"><table><thead><tr><th>Date</th><th>Ref</th><th>Details</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+ }
+-function trialBalanceHTML() {
+-  const L = currentLedger();
+-  if (!L.lines.length) return title('Trial balance') + empty;
+-  let dr = 0, cr = 0;
+-  const rows = ACCOUNTS.map(a => { const b = L.bal(a[0]); if (Math.abs(b) < 0.005) return ''; if (b > 0) dr += b; else cr -= b; return `<tr><td class="code">${a[0]}</td><td>${esc(a[1])}</td><td class="num">${b > 0 ? money(b) : ''}</td><td class="num">${b < 0 ? money(-b) : ''}</td></tr>`; }).join('');
+-  return title('Trial balance', `Posted balances through ${shortDate(reportDate())} 2026. Use the nominal ledger to see the entries behind each balance.`, 'kestrel-lane-trial-balance') +
+-    `<div class="sheet"><div class="scroll"><table><thead><tr><th>Code</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${rows}<tr class="tot"><td></td><td>Totals</td><td class="num">${money(dr)}</td><td class="num">${money(cr)}</td></tr></tbody></table></div></div>`;
+-}
+-const row = (label, v, cls = '', neg = false) => `<tr class="${cls}"><td>${label}</td><td class="num">${neg && v ? '(' + money(v) + ')' : money(v) || '0.00'}</td></tr>`;
+ const REPORT_MONTHS = {
+   '2026-04': { from: '2026-04-01', to: APRIL_END, label: 'April 2026' },
+   '2026-05': { from: MAY_START, to: MAY_END, label: 'May 2026' },
+   '2026-06': { from: '2026-06-01', to: QUARTER_END, label: 'June 2026' },
+ };
+ let reportMonth = '';
+-function statementsHTML(which) {
+-  const periodKey = reportMonth || Object.keys(REPORT_MONTHS).filter(month => reportDate().slice(0, 7) >= month).at(-1) || '2026-04';
+-  const period = REPORT_MONTHS[periodKey];
+-  const L = which === 'pl' ? caseRange(period.from, period.to) : caseLedger(period.to);
+-  const m = L.m;
+-  const accountRows = (group, sign) => ACCOUNTS.filter(a => a[2] === group && !['2200', '2201'].includes(a[0]) && Math.abs(L.bal(a[0])) >= .005)
+-    .map(a => row(`<a href="#nominal-${a[0]}">${esc(a[1])}</a>`, sign * L.bal(a[0]))).join('');
+-  const options = Object.entries(REPORT_MONTHS).map(([month, detail]) =>
+-    `<option value="${month}"${month === periodKey ? ' selected' : ''}>${detail.label}</option>`).join('');
+-  const selector = `<div class="actions"><label for="statement-month">Reporting month</label><select id="statement-month" data-f="statement-month">${options}</select></div>`;
+-  const group = text => `<tr class="grp"><td colspan="2">${text}</td></tr>`;
+-  const pl = accountRows('INC', -1) + row('Revenue', m.sales, 'sub') + group('Cost of sales') +
+-    accountRows('COS', 1) + row('Cost of sales', m.cos, 'sub') + row('Gross profit', m.gp, 'tot') +
+-    group('Overheads') + accountRows('OH', 1) + row('Total overheads', m.overheads, 'sub') +
+-    row('Operating profit', m.opProfit, 'sub') + accountRows('INT', 1) + row('Profit before tax', m.np, 'tot');
+-  const bs = group('Fixed assets') + accountRows('FA', 1) + row('Net fixed assets', m.fa, 'sub') +
+-    group('Current assets') + accountRows('CA', 1) + (m.vatRecoverable > 0 ? row('VAT recoverable', m.vatRecoverable) : '') +
+-    row('Total current assets', m.ca, 'sub') + group('Current liabilities') + accountRows('CL', -1) +
+-    (m.vatRecoverable < 0 ? row('VAT payable', -m.vatRecoverable) : '') + row('Total current liabilities', m.cl, 'sub') +
+-    row('Net current assets', m.nca, 'sub') + accountRows('LTL', -1) + row('Net assets', m.netAssets, 'tot') +
+-    group('Capital and reserves') + accountRows('EQ', -1) + row('Profit to date', m.np) + row('Total equity', m.equity, 'tot');
+-  return title(which === 'pl' ? 'Profit and loss' : 'Balance sheet',
+-    `${period.label} · Fictional company management accounts, updated from posted case journals.`) +
+-    `<div class="sheet narrow">${selector}
+-    ${L.lines.length ? `<div class="scroll"><table><tbody>${which === 'pl' ? pl : bs}</tbody></table></div>` : empty}</div>`;
+-}
+ function partiesHTML(which) {
+   const kind = which === 'c' ? 'c' : 's', code = kind === 'c' ? '1100' : '2100', sign = kind === 'c' ? 1 : -1;
+   const items = openItems(code, sign), f = listFilter.toLowerCase();
+@@ -2075,66 +2032,12 @@ function txInfo(t) {
+ const onStatement = taskId => recCalc().lines.some(line => line.task === taskId && line.status === 'matched');
+ 
+ /* ---------- accounting screens ---------- */
+-function partyBalances(L, code, sign) {
+-  const names = [...new Set(L.lines.filter(l => l.code === code && l.party).map(l => l.party))];
+-  return names.map(n => [n, sign * L.party(n)]).filter(r => Math.abs(r[1]) > 0.005);
+-}
+-function dashboardHTML() {
+-  const cur = curIdx(), L = currentLedger(), m = L.m, t = TASKS[cur];
+-  const april = currentLedger(APRIL_END).m;
+-  const debt = partyBalances(L, '1100', 1), cred = partyBalances(L, '2100', -1);
+-  const bars = (rows, cls) => { const mx = Math.max(1, ...rows.map(r => r[1])); return rows.length ? rows.map(r => `<div class="hb"><span>${esc(r[0])}</span><div class="track"><i class="${cls}" style="width:${Math.max(2, r[1] / mx * 100)}%"></i></div><b class="num">${gbp(r[1], 0)}</b></div>`).join('') : '<p class="quiet">Nothing outstanding.</p>'; };
+-  const bankLines = L.lines.filter(l => l.code === '1200').slice(-6).reverse().map(l => `<tr><td>${shortDate(l.date)}</td><td>${esc(l.desc)}</td><td class="num ${l.cr ? 'neg' : ''}">${l.dr ? money(l.dr) : '(' + money(l.cr) + ')'}</td></tr>`).join('');
+-  const vat = m.vatRecoverable;
+-  const next = t ? `<div class="sheet next"><div><span class="lab">Next in your inbox</span><h2>${esc(t.title)}</h2><p class="quiet">${fmtDate(t.date)} · Level ${t.level}, ${esc(LEVELS[t.level - 1].name)} · task ${cur + 1} of ${TASKS.length}</p></div><a class="btn primary" href="#inbox">Open inbox</a></div>`
+-    : `<div class="sheet next"><div><span class="lab">Inbox</span><h2>April is closed</h2><p class="quiet">All ${TASKS.length} tasks are done.</p></div><a class="btn" href="#progress">See progress</a></div>`;
+-  const levels = LEVELS.map(l => { const ts = TASKS.filter(x => x.level === l.n), d = ts.filter(x => state.done[x.id]).length; return `<div class="hb"><span>${l.n}. ${esc(l.name)}</span><div class="track"><i class="good" style="width:${d / ts.length * 100}%"></i></div><b class="num">${d}/${ts.length}</b></div>`; }).join('');
+-  return title('Dashboard', 'Where the business stands today, from the entries you have posted.') + `
+-  <div class="tiles kpi">
+-    <a class="tile" href="#bank"><span>Bank balance</span><b>${gbp(m.bank, 0)}</b><small>Current account, per the ledger</small></a>
+-    <a class="tile" href="#customers"><span>Owed by customers</span><b>${gbp(m.debtors, 0)}</b><small>${debt.length} account${debt.length === 1 ? '' : 's'} outstanding</small></a>
+-    <a class="tile" href="#suppliers"><span>Owed to suppliers</span><b>${gbp(m.creditors, 0)}</b><small>${cred.length} account${cred.length === 1 ? '' : 's'} to pay</small></a>
+-    <a class="tile" href="#vat-return"><span>${vat >= 0 ? 'VAT to reclaim' : 'VAT to pay'}</span><b>${gbp(Math.abs(vat), 0)}</b><small>Output ${gbp(m.outputVat, 0)}, input ${gbp(m.inputVat, 0)}</small></a>
+-    <a class="tile" href="#trial-balance"><span>April sales</span><b>${gbp(april.sales, 0)}</b><small>Net of VAT</small></a>
+-  </div>
+-  ${next}
+-  <div class="actions"><a class="btn primary" href="#organisation">Large organisation workspace</a><a class="btn" href="#bookkeeping">Daily bookkeeping desk</a><a class="btn" href="#sales-invoices">Sales invoices</a><a class="btn" href="#purchase-invoices">Purchase invoices</a><a class="btn" href="#supplier-statements">Reconcile supplier statements</a></div>
+-  <div class="grid2">
+-    <div class="sheet"><div class="panel-head"><h3>Money coming in</h3><a href="#customers">Customers</a></div>${bars(debt, 'good')}</div>
+-    <div class="sheet"><div class="panel-head"><h3>Bills to pay</h3><a href="#suppliers">Suppliers</a></div>${bars(cred, 'warn')}</div>
+-    <div class="sheet"><div class="panel-head"><h3>Latest bank activity</h3><a href="#bank">Bank accounts</a></div>${bankLines ? `<div class="scroll"><table><tbody>${bankLines}</tbody></table></div>` : '<p class="quiet">No bank entries yet.</p>'}</div>
+-    <div class="sheet"><div class="panel-head"><h3>Your progress</h3><a href="#progress">Progress</a></div>${levels}</div>
+-  </div>`;
+-}
+-function bankHTML() {
+-  const L = currentLedger();
+-  const acct = (code, name) => {
+-    let bal = 0;
+-    const rows = L.lines.filter(l => l.code === code).map(l => { bal += l.dr - l.cr; return `<tr><td>${shortDate(l.date)}</td><td><a href="#journal-${l.task}">${esc(l.ref)}</a></td><td>${esc(l.desc)}</td><td class="num">${money(l.dr)}</td><td class="num">${money(l.cr)}</td><td class="num">${gbp(bal).replace('£', '')}</td></tr>`; }).join('');
+-    return `<div class="sheet"><div class="panel-head"><h2>${name}</h2><b class="num big">${gbp(bal)}</b></div>${rows ? `<div class="scroll"><table><thead><tr><th>Date</th><th>Ref</th><th>Details</th><th class="num">Money in</th><th class="num">Money out</th><th class="num">Balance</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="quiet">No entries yet.</p>'}</div>`;
+-  };
+-  return title('Bank accounts', 'The cash book. These are the balances in your books. Use April reconciliation to close the month or the May statement sample to practise matching a receipt.', 'kestrel-lane-bank') + acct('1200', '1200 Bank current account') + acct('1230', '1230 Petty cash');
+-}
+ function chartHTML() {
+   const L = currentLedger(); let h = '', g = '';
+   ACCOUNTS.forEach(a => { if (a[2] !== g) { g = a[2]; h += `<tr class="grp"><td colspan="4">${esc(GROUPS[g])}</td></tr>`; } const b = L.bal(a[0]); h += `<tr><td class="code">${a[0]}</td><td>${esc(a[1])}</td><td class="num">${b > 0.005 ? money(b) : ''}</td><td class="num">${b < -0.005 ? money(-b) : ''}</td></tr>`; });
+   return title('Chart of accounts', 'Every nominal code the company uses, grouped the way the statements are built, with its current balance.', 'kestrel-lane-chart-of-accounts') +
+     `<div class="sheet"><div class="scroll"><table><thead><tr><th>Code</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${h}</tbody></table></div></div>`;
+ }
+-function vatHTML() {
+-  const boxes = campaignVatBoxes();
+-  const labels = ['VAT due on sales', 'VAT on Northern Ireland acquisitions from EU member states', 'Total VAT due', 'VAT reclaimed on purchases',
+-    boxes[2] >= boxes[3] ? 'Net VAT payable' : 'Net VAT recoverable', 'Sales excluding VAT', 'Purchases excluding VAT',
+-    'Northern Ireland supplies to EU member states excluding VAT', 'Northern Ireland acquisitions from EU member states excluding VAT'];
+-  const rows = boxes.map((value, index) => `<tr${index === 4 ? ' class="tot"' : ''}><td class="code">Box ${index + 1}</td><td>${labels[index]}</td><td class="num">${gbp(value)}</td></tr>`).join('');
+-  const details = campaignVatDetails().map(line => `<tr><td>${shortDate(line.date)}</td><td><a href="#journal-${line.id}">${esc(line.ref)}</a></td><td>${esc(line.code)}</td>
+-    <td>${line.side === 'sale' ? 'Sale' : 'Purchase'}</td><td class="num">${gbp(line.net)}</td><td class="num">${gbp(line.vat)}</td></tr>`).join('');
+-  return title('VAT return', 'April to June 2026 · Simulated return from posted case journals.') +
+-    `<div class="sheet narrow"><div class="scroll"><table><tbody>${rows}</tbody></table></div></div>
+-    <section class="sheet"><h2>VAT transaction detail</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Evidence</th><th>Code</th><th>Side</th><th class="num">Net</th><th class="num">VAT</th></tr></thead>
+-    <tbody>${details || '<tr><td colspan="6">VAT transactions appear when documents are posted.</td></tr>'}</tbody></table></div></section>`;
+-}
+-
+ function csvCell(txt) {
+   let t = String(txt).replace(/\s+/g, ' ').trim();
+   const neg = /^\(.*\)$/.test(t);
+@@ -2521,30 +2424,6 @@ function recordHTML() {
+   ${allocationsHTML(p, contactOpenData(p.kind, date, journals))}`;
+ }
+ 
+-function productsHTML() {
+-  const opening = Boolean(state.done.m08), receipt = state.campaign['goods-receipt'], accrued = state.campaign['goods-accrual'];
+-  const activity = Object.values(state.campaign).map(record => record.stock).filter(Boolean);
+-  const find = listFilter.toLowerCase();
+-  const catalogue = [...PRODUCTS, { code: 'SW-BOWL', name: 'Stoneware serving bowls', group: 'Ceramics', supplier: 'Calder Ceramics Ltd', closing: 0 }];
+-  const rows = catalogue.filter(p => [p.code, p.name, p.group, p.supplier].join(' ').toLowerCase().includes(find)).map(p => {
+-    const related = activity.filter(move => move.product === p.code);
+-    const onHand = p.code === 'DIN-STONE' && opening ? 50 + related.reduce((total, move) => total + move.quantity, 0)
+-      : p.code === 'SW-BOWL' && receipt ? receipt.qtyReceived : null;
+-    const quarantine = related.reduce((total, move) => total + move.quarantine, 0);
+-    const openingPence = opening ? p.closing * 100 : 0;
+-    const pence = openingPence + related.reduce((total, move) => total + move.costPence, 0) + (p.code === 'SW-BOWL' ? accrued?.netPence || 0 : 0);
+-    const order = p.code === 'SW-BOWL' && receipt ? `<a href="#campaign-goods-receipt">${receipt.qtyOutstanding}</a>` : '—';
+-    return `<tr><td class="code">${p.code}</td><td>${esc(p.name)}</td><td>${esc(p.supplier)}</td><td class="num">${onHand ?? '—'}</td>
+-      <td class="num">${quarantine || '—'}</td><td class="num">${order}</td><td class="num">${gbp(pence / 100)}</td></tr>`;
+-  }).join('');
+-  return title('Product records', 'Review the opening stock count, quantities received or despatched, and the cost posted to the books.') +
+-    `<div class="sheet">${filterRow('Code, product, group or supplier')}<div class="scroll"><table><thead><tr><th>Code</th><th>Product</th><th>Supplier</th>
+-    <th class="num">On hand</th><th class="num">Quarantine</th><th class="num">Open on order</th><th class="num">Value in books</th></tr></thead>
+-    <tbody>${rows || '<tr><td colspan="7" class="quiet">Nothing matches that search.</td></tr>'}
+-    <tr class="tot"><td colspan="6"><a href="#nominal-1001">Stock control account</a></td><td class="num">${gbp(caseLedger().m.stock)}</td></tr></tbody></table></div>
+-    <p class="quiet">${opening ? 'The April count supplies opening values. Unit quantities are tracked for the two lots used in the trading case.' : 'Stock values appear after the April stock count is posted.'}
+-      ${receipt && !accrued ? 'The new bowls appear in quantities on hand. Their value is entered during the close.' : ''}</p></div>`;
+-}
+ function monthEndHTML() {
+   const mayClose = state.campaign['may-close'];
+   const bankFinalized = recCalc().done;
+@@ -2829,75 +2708,37 @@ function recSumHTML(c) {
+     </tbody></table></div>
+     <div id="rec-status" class="fb ${c.done ? 'good' : 'hint'}" role="status" tabindex="-1">${message}</div>
+     <div class="actions">${c.done
+-      ? '<a class="btn primary" href="#inbox">Return to inbox</a>' + (campaignStarted() ? '' : '<button class="btn" data-act="rec-reopen">Reopen reconciliation</button>')
++      ? '<a class="btn primary" href="#workbench">Return to task</a>' + (campaignStarted() ? '' : '<button class="btn" data-act="rec-reopen">Reopen reconciliation</button>')
+       : `<button class="btn primary" data-act="rec-finalize"${c.ready ? '' : ' disabled'}>Finalize reconciliation</button>`}</div>`;
+ }
+ 
+-function reconcileHTML() {
+-  const c = recCalc();
+-  const missing = BANK_STATEMENT.filter(row => !c.lines.some(line => bankMatch(row, line)));
+-  const outstanding = c.lines.filter(line => !Object.values(c.matches).includes(line.id));
+-  const missingHTML = missing.length ? `<section class="sheet prose"><h2>Missing from your cash book</h2>
+-    <p>Read and post the source document before matching it. Bank charges and interest need their own entries; matching a statement does not post them for you.</p>
+-    <details class="ref"><summary>${missing.length} statement item${missing.length === 1 ? '' : 's'} to post or investigate</summary><div class="actions">${missing.map(row => {
+-      const index = TASKS.findIndex(task => task.id === row[5]), task = TASKS[index];
+-      return task.date <= today() ? `<button class="btn small" data-act="open" data-i="${index}">${esc(task.title)}</button>` : `<span>${esc(task.title)} · available ${shortDate(task.date)}</span>`;
+-    }).join('')}</div></details></section>` : '';
+-  const timingHTML = `<section class="sheet prose"><h2>Explain the outstanding entries</h2>
+-    <p>Cheques already entered in your books can reach the bank after the statement date. Keep these as timing differences until they clear; do not post the payment a second time.</p>
+-    <div class="scroll"><table><thead><tr><th>Ledger reference</th><th>Amount</th><th>Explanation</th></tr></thead><tbody>${outstanding.map(line =>
+-      `<tr><td><a href="#journal-${line.task}">${esc(line.ref)}</a></td><td class="num">${gbp(line.dr || line.cr)}</td><td>${APRIL_OUTSTANDING_TASKS.has(line.task) ? 'Unpresented cheque at 30 April' : 'Match to the statement or investigate before closing'}</td></tr>`).join('') || '<tr><td colspan="3">No unmatched cash-book entries.</td></tr>'}</tbody></table></div></section>`;
+-  let balance = 0;
+-  const statementRows = BANK_STATEMENT.map(([date, details, out, incoming, statementId]) => {
+-    balance += incoming - out;
+-    const selected = c.matches[statementId];
+-    const candidates = c.lines.filter(line => line.id === selected || (line.status === 'unmatched' && (incoming ? line.dr : line.cr)));
+-    const options = candidates.map(line => {
+-      const label = `${shortDate(line.date)} · ${line.ref} · ${line.desc} · ${gbp(line.dr || line.cr)}`;
+-      return `<option value="${esc(line.id)}"${line.id === selected ? ' selected' : ''}>${esc(label)}</option>`;
+-    }).join('');
+-    const control = c.done
+-      ? esc(candidates.find(line => line.id === selected).ref)
+-      : `<select id="rec-${statementId}" data-f="rec-match" data-k="${statementId}" aria-label="${esc('Match ' + details)}"${options ? '' : ' disabled'}><option value="">${options ? 'Select a ledger entry' : 'No eligible entries'}</option>${options}</select>`;
+-    return `<tr class="${selected ? 'matched' : ''}"><td class="dt">${shortDate(date)}</td><td>${esc(details)}</td>
+-      <td class="num">${money(out)}</td><td class="num">${money(incoming)}</td><td class="num">${money(balance)}</td><td>${control}</td></tr>`;
+-  }).join('');
+-  const ledgerRows = c.lines.map(line => `<tr class="${line.status === 'matched' ? 'matched' : ''}"><td class="dt">${shortDate(line.date)}</td>
+-    <td class="code">${esc(line.ref)}</td><td>${esc(line.desc)}</td><td class="num">${money(line.dr)}</td><td class="num">${money(line.cr)}</td>
+-    <td>${line.status === 'matched' ? 'Matched' : c.ready ? 'Outstanding' : 'Unmatched'}</td></tr>`).join('');
+-  const summary = c.done ? 'Reconciled' : `${c.unmatchedStatement} of ${BANK_STATEMENT.length} statement lines unmatched`;
+-  return title('Bank reconciliation', 'Match each statement line to its entry in your books. Use the reference or details as well as the date and amount.', 'kestrel-lane-bank-reconciliation') + `
+-    <div class="sheet"><div class="panel-head"><h2>April bank statement</h2><span class="quiet">${summary}</span></div>
+-      ${recFeedback ? `<div id="rec-feedback" class="fb bad" role="alert" tabindex="-1">${esc(recFeedback)}</div>` : ''}
+-      <div class="scroll"><table class="rec-table"><thead><tr><th>Date</th><th>Details</th><th class="num">Out</th><th class="num">In</th><th class="num">Balance</th><th>Ledger match</th></tr></thead><tbody>${statementRows}</tbody></table></div>
+-    </div>
+-    ${missingHTML}
+-    <div class="sheet"><h2>April bank ledger</h2>
+-      <div class="scroll"><table><thead><tr><th>Date</th><th>Reference</th><th>Details</th><th class="num">In</th><th class="num">Out</th><th>Status</th></tr></thead>
+-      <tbody>${ledgerRows || '<tr><td colspan="6" class="quiet">No bank entries posted yet.</td></tr>'}</tbody></table></div>
+-    </div>
+-    ${timingHTML}
+-    <div class="sheet narrow">${recSumHTML(c)}</div>`;
+-}
+-
+ /* ---------- shell ---------- */
+-function railHTML() {
+-  const mod = moduleOf(view);
+-  const links = mod.links.map(l => `<a href="#${l[0]}"${view === l[0] ? ' aria-current="page"' : ''}>${l[1]}${l[0] === 'inbox' && openCount() ? `<span class="badge">${openCount()}</span>` : ''}</a>`).join('');
+-  const mods = MODULES.map(m => `<a class="mod${m.id === mod.id ? ' on' : ''}" href="#${m.links[0][0]}">${m.name}</a>`).join('');
+-  return `<div class="pane links"><div class="ph">Links</div><nav aria-label="Pages in this module">${links}</nav></div>
+-  <div class="pane mods"><div class="ph">Modules</div><nav aria-label="Modules">${mods}</nav></div>`;
+-}
+-function processHTML(mod) {
+-  if (!mod.process || view !== mod.links[0][0]) return '';
+-  const steps = mod.process.map(p => p[1] ? `<a class="step" href="#${p[1]}">${p[0]}</a>` : `<span class="step">${p[0]}</span>`).join('<span class="arrow" aria-hidden="true">\u203a</span>');
+-  return `<div class="process"><span class="ph">${esc(mod.name)} process</span><div class="flow">${steps}</div></div>`;
+-}
+-function topbarHTML() {
+-  if (view === 'feedback') return '<div class="selbar"><div class="crumb"><b>Trial feedback</b></div></div>';
+-  const mod = moduleOf(view), d = view === 'organisation' ? organisationSource().asOf : campaignDate() || today();
+-  return `<div class="selbar"><div class="crumb"><b>${esc(mod.name)}</b><span>\u203a</span><span>${esc(viewLabel(view))}</span></div>
+-    <div class="tb-right"><span>Program date <b>${shortDate(d)} 2026</b></span><span>Period <b>${monthLabel(d)}</b></span></div></div>`;
++const CUSTOM_TABS = new Set(['inbox', 'dashboard', 'sales', 'sales-credits', 'sales-receipts',
++  'purchases', 'purchase-orders', 'goods-received', 'supplier-payments', 'bank', 'bank-reconciliation', 'may-bank-match',
++  'products', 'stock-movements', 'stock-count', 'profit-and-loss', 'balance-sheet', 'trial-balance', 'vat-return']);
++
++function workspaceNavigation() {
++  const module = moduleOf(view);
++  const links = state.me ? MODULES.filter(m => !['company', 'organisation'].includes(m.id)).map(m => m.links[0]) : [['how', 'How it works'], ['account', 'Sign in']];
++  const active = state.me ? module?.links[0][0] : view;
++  const focused = primaryNav.contains(document.activeElement);
++  primaryNav.innerHTML = links.map(([route, label]) =>
++    `<a href="#${route}"${route === active ? ' aria-current="page"' : ''}${route === 'account' && !state.me ? ' data-act="account-signin-link"' : ''}>${label}</a>`).join('');
++  if (focused) primaryNav.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
++  appRoot.classList.toggle('signed-in', Boolean(state.me));
++  workspaceClock.hidden = !state.me;
++  if (state.me) {
++    const date = view === 'organisation' ? organisationSource().asOf : campaignDate() || today();
++    workspaceClock.dateTime = date;
++    workspaceClock.textContent = workspaceDate(date);
++  }
++}
++function workspaceLocalTabs() {
++  if (CUSTOM_TABS.has(view)) return '';
++  const module = moduleOf(view);
++  if (!module || !['customers', 'suppliers', 'financials'].includes(module.id)) return '';
++  return `<nav class="module-tabs" aria-label="Related views">${module.links.map(([route, label]) =>
++    `<a href="#${route}"${route === view ? ' aria-current="page"' : ''}>${route === 'profit-and-loss' ? 'Profit and loss' : label}</a>`).join('')}</nav>`;
+ }
+ function workStorageLabel() {
+   if (accountSession) {
+@@ -2916,19 +2757,16 @@ function statusHTML() {
+   return `<span>${esc(US)}</span><span>Day ${Math.min(state.day + 1, DAYS.length)} \u00b7 ${dayLabel(today())}</span><span>Signed in as ${esc(LEVELS[levelOf(cur) - 1].role)}</span>
+   <span>Cash at bank ${gbp(L.m.bank)}</span><span>${open} item${open === 1 ? '' : 's'} open</span><span class="right">${workStorageLabel()}</span>`;
+ }
+-let lastKey = '', alertBox = '', recordCode = '', journalId = '', invoiceId = '', listFilter = '', restoreMsg = null;
++let lastKey = '', alertBox = '', recordCode = '', journalId = '', invoiceId = '', tradeSelection = '', listFilter = '', restoreMsg = null;
+ const batch = {};
+ const mobileLayout = window.matchMedia('(max-width:900px)');
+-const menuToggle = document.getElementById('menu-toggle'), rail = document.getElementById('rail');
++const appRoot = document.getElementById('app');
++const primaryNav = document.getElementById('primary-nav');
++const companyMenu = document.getElementById('workspace-menu');
++const workspaceClock = document.getElementById('workspace-date');
+ const main = document.getElementById('main');
+-function setMenu(open) {
+-  if (!open && mobileLayout.matches && rail.contains(document.activeElement)) menuToggle.focus();
+-  menuToggle.setAttribute('aria-expanded', String(open));
+-  rail.classList.toggle('is-open', open);
+-}
+-menuToggle.addEventListener('click', () => setMenu(menuToggle.getAttribute('aria-expanded') === 'false'));
+-rail.addEventListener('click', e => { if (mobileLayout.matches && e.target.closest('a')) setMenu(false); });
+-mobileLayout.addEventListener('change', () => setMenu(false));
++companyMenu.addEventListener('click', event => { if (event.target.closest('a')) companyMenu.open = false; });
++document.addEventListener('click', event => { if (!companyMenu.contains(event.target)) companyMenu.open = false; });
+ let tableCheckFrame = 0;
+ function queueTableCheck() {
+   if (tableCheckFrame) return;
+@@ -2959,50 +2797,67 @@ function render() {
+   try { renderNow(); queueTableCheck(); } finally { rendering = false; }
+ }
+ function renderNow() {
+-  const fn = { 'dashboard': dashboardHTML, 'organisation': organisationHTML, 'bookkeeping': bookkeepingHTML, 'sales-invoices': () => invoiceRegisterHTML('sales'), 'purchase-invoices': () => invoiceRegisterHTML('purchase'), 'invoice-entry': () => invoiceDetailHTML(invoiceId), 'supplier-statements': supplierStatementsHTML, 'journey': journeyHTML, 'campaign': campaignHTML, 'account': accountHTML, 'inbox': deskHTML, 'all-tasks': allTasksHTML, 'customers': () => partiesHTML('c'), 'suppliers': () => partiesHTML('s'), 'aged-debtors': () => agedHTML('c'), 'aged-creditors': () => agedHTML('s'), 'audit-trail': auditHTML, 'sales-practice': salesPracticeHTML, 'journal-detail': journalDetailHTML, 'record': recordHTML, 'stmt': () => partyDoc('stmt'), 'remit': () => partyDoc('remit'), 'batch-sales': () => batchHTML('sales'), 'batch-purchase': () => batchHTML('purchase'), 'backup': backupHTML, 'bank': bankHTML, 'bank-reconciliation': reconcileHTML, 'may-bank-match': mayBankMatchHTML, 'journals': daybookHTML, 'nominal-ledger': ledgerHTML, 'chart-of-accounts': chartHTML, 'products': productsHTML, 'month-end': monthEndHTML, 'year-end': yearEndHTML,
+-    'trial-balance': trialBalanceHTML, 'profit-and-loss': () => statementsHTML('pl'), 'balance-sheet': () => statementsHTML('bs'), 'vat-return': vatHTML, 'company-file': companyHTML, 'progress': progressHTML, 'feedback': feedbackHTML, 'how': howHTML }[view] || dashboardHTML;
++  const fn = {
++    organisation: organisationHTML, bookkeeping: bookkeepingHTML, 'sales-invoices': () => invoiceRegisterHTML('sales'),
++    'purchase-invoices': () => invoiceRegisterHTML('purchase'), 'invoice-entry': () => invoiceDetailHTML(invoiceId),
++    'supplier-statements': supplierStatementsHTML,
++    dashboard: overviewWorkspaceHTML, journey: journeyHTML, campaign: campaignHTML, account: accountHTML,
++    inbox: inboxWorkspaceHTML, workbench: deskHTML, 'all-tasks': allTasksHTML,
++    sales: salesWorkspaceHTML, 'sales-credits': salesWorkspaceHTML, 'sales-receipts': salesWorkspaceHTML, 'sales-practice': salesPracticeHTML,
++    purchases: purchasesWorkspaceHTML, 'purchase-orders': purchasesWorkspaceHTML, 'goods-received': purchasesWorkspaceHTML, 'supplier-payments': purchasesWorkspaceHTML,
++    customers: () => partiesHTML('c'), suppliers: () => partiesHTML('s'), 'aged-debtors': () => agedHTML('c'), 'aged-creditors': () => agedHTML('s'),
++    record: recordHTML, stmt: () => partyDoc('stmt'), remit: () => partyDoc('remit'), 'batch-sales': () => batchHTML('sales'), 'batch-purchase': () => batchHTML('purchase'),
++    bank: bankWorkspaceHTML, 'bank-reconciliation': bankReconciliationWorkspaceHTML, 'may-bank-match': mayBankWorkspaceHTML,
++    products: stockWorkspaceHTML, 'stock-movements': stockWorkspaceHTML, 'stock-count': stockWorkspaceHTML,
++    'profit-and-loss': () => reportWorkspaceHTML(view), 'balance-sheet': () => reportWorkspaceHTML(view), 'trial-balance': () => reportWorkspaceHTML(view), 'vat-return': () => reportWorkspaceHTML(view),
++    'audit-trail': auditHTML, 'journal-detail': journalDetailHTML, journals: daybookHTML, 'nominal-ledger': ledgerHTML, 'chart-of-accounts': chartHTML,
++    'month-end': monthEndHTML, 'year-end': yearEndHTML, 'company-file': companyHTML, backup: backupHTML, progress: progressHTML, feedback: feedbackHTML, how: howHTML,
++  }[view] || overviewWorkspaceHTML;
+   const keep = mobileLayout.matches ? window.scrollY : main.scrollTop;
++  const notice = alertBox ? `<div class="fb bad" role="alert">${esc(alertBox)}</div>` : '';
++  workspaceNavigation();
+   if (!state.me) {
+-    const h = location.hash.replace('#', '');
+-    rail.innerHTML = '<div class="pane links"><div class="ph">Links</div><nav aria-label="Pages"><a' + (h === 'how' || h === 'feedback' ? '' : ' class="on" aria-current="page"') + ' href="#inbox">Start practice</a><a href="#account">Account</a><a' + (h === 'how' ? ' class="on" aria-current="page"' : '') + ' href="#how">How this works</a></nav></div>';
+-    document.getElementById('topbar').innerHTML = '<div class="selbar"><div class="crumb"><b>' + esc(US) + '</b></div><div class="tb-right"><span>Practice ledger</span></div></div>';
+-    document.getElementById('statusbar').innerHTML = '<span>' + esc(US) + '</span><span>Practice workspace</span><span class="right">' + (workStorageLabel()) + '</span>';
+-    main.innerHTML = '<div class="wrap">' + (alertBox ? '<div class="fb bad">' + esc(alertBox) + '</div>' : '') + (h === 'feedback' ? feedbackHTML() : h === 'how' ? howHTML() : h === 'account' ? accountHTML() : welcomeHTML()) + '</div>';
++    document.getElementById('statusbar').innerHTML = '<span>' + esc(US) + '</span><span class="right">' + workStorageLabel() + '</span>';
++    main.innerHTML = '<div class="wrap">' + notice + (['feedback', 'how', 'account'].includes(view) ? fn() : welcomeHTML()) + '</div>';
+     alertBox = '';
+-    const nm = document.getElementById('nm'); if (nm && !nameBox && !mobileLayout.matches) nm.focus();
+-    if (mobileLayout.matches && h !== lastKey) window.scrollTo(0, 0);
+-    lastKey = h;
++    if (lastRoute !== lastKey) window.scrollTo(0, 0);
++    lastKey = lastRoute;
+     return;
+   }
+-  const html = fn();
+-  rail.innerHTML = railHTML();
+-  document.getElementById('topbar').innerHTML = topbarHTML();
+   document.getElementById('statusbar').innerHTML = statusHTML();
+-  main.innerHTML = `<div class="wrap">${alertBox ? `<div class="fb bad">${esc(alertBox)}</div>` : ''}${processHTML(moduleOf(view))}${html}</div>`;
++  main.innerHTML = `<div class="wrap">${notice}${workspaceLocalTabs()}${fn()}</div>`;
+   alertBox = '';
+-  const key = view + ':' + (view === 'inbox' ? cursor : view === 'journal-detail' ? journalId : view === 'invoice-entry' ? invoiceId : view === 'campaign' ? campaignId : '');
++  const key = view + ':' + (view === 'workbench' ? cursor : view === 'journal-detail' ? journalId : view === 'invoice-entry' ? invoiceId : view === 'campaign' ? campaignId : '');
+   const nextScroll = key === lastKey ? keep : 0;
+   if (mobileLayout.matches) window.scrollTo(0, nextScroll);
+   else main.scrollTop = nextScroll;
+   lastKey = key;
+ }
+ function route() {
+-  setMenu(false);
++  companyMenu.open = false;
+   const h = location.hash.replace('#', '');
+   const openFeedback = h === 'feedback' && view !== 'feedback';
+   if (openFeedback && lastRoute !== null) {
+     feedbackBack = '#' + (lastRoute || 'inbox');
+     if (!fbBox.trim()) {
+-      const task = state.me && view === 'inbox' ? TASKS[cursor] : null;
++      const task = state.me && view === 'workbench' ? TASKS[cursor] : state.me && view === 'invoice-entry' ? GUIDED_JOURNALS.get(invoiceId) : null;
+       const page = !state.me && view !== 'how' ? 'Welcome' : viewLabel(view) || 'Practice ledger';
+       feedbackFrom = (task ? `${page} · ${task.title}` : page).slice(0, 160);
+     }
+   }
+   lastRoute = h;
++  const inboxRoute = /^(inbox(?:-completed)?)(?:-item-([a-z0-9-]+))?$/.exec(h);
+   const feedbackLink = document.getElementById('feedback-link');
+   if (h === 'feedback') feedbackLink.setAttribute('aria-current', 'page');
+   else feedbackLink.removeAttribute('aria-current');
+-  if (h === 'feedback') view = 'feedback';
++  if (inboxRoute) {
++    view = 'inbox';
++    inboxCompleted = inboxRoute[1] === 'inbox-completed';
++    inboxSelection = inboxRoute[2] || '';
++  } else if (h === 'sales' || (h.startsWith('sales-') && !VIEWS.some(([route]) => route === h))) {
++    view = 'sales';
++    tradeSelection = h === 'sales' ? '' : h.slice(6);
++  } else if (h === 'feedback') view = 'feedback';
+   else if (h.startsWith('campaign-')) { campaignId = h.slice(9); view = 'campaign'; }
+   else if (h.startsWith('nominal-') && Object.hasOwn(ACC, h.slice(8))) { ledgerAcc = h.slice(8); view = 'nominal-ledger'; }
+   else if (h.startsWith('invoice-')) { invoiceId = h.slice(8); view = 'invoice-entry'; }
+@@ -3158,8 +3013,10 @@ document.addEventListener('change', e => {
+   }
+ });
+ document.addEventListener('keydown', e => {
+-  if (e.key === 'Escape' && menuToggle.getAttribute('aria-expanded') === 'true') {
+-    setMenu(false); menuToggle.focus(); return;
++  if (e.key === 'Escape' && companyMenu.open) {
++    companyMenu.open = false;
++    companyMenu.querySelector('summary').focus();
++    return;
+   }
+   if (e.key === 'Enter' && e.target && e.target.dataset && e.target.dataset.f === 'nm') { e.preventDefault(); const btn = document.querySelector('[data-act=setname]'); if (btn) btn.click(); return; }
+   if (e.key === 'F6' && draft && e.target.dataset && ['acc', 'dr', 'cr'].includes(e.target.dataset.f)) {
+@@ -3185,7 +3042,7 @@ document.addEventListener('mousedown', e => {
+   const el = e.target.closest('[data-act="pickm"]');
+   if (el) { e.preventDefault(); pickMatch(el); }
+ });
+-const progressActions = new Set(['supplier-statement-reopen', 'rec-finalize', 'rec-reopen', 'post', 'check', 'answer', 'startday', 'nextday', 'setname', 'reset-yes']);
++const progressActions = new Set(['supplier-statement-reopen', 'rec-finalize', 'rec-reopen', 'post', 'check', 'answer', 'startday', 'nextday', 'setname', 'reset-yes', 'inbox-open']);
+ document.addEventListener('click', e => {
+   const el = e.target.closest('[data-act]');
+   if (!el) return;
+@@ -3198,7 +3055,14 @@ function runAction(el) {
+   if (act.startsWith('organisation-')) organisationAction(act, el);
+   else if (act === 'supplier-statement-reopen' || act === 'supplier-statement-select') supplierStatementAction(act, el.dataset.id);
+   else if (act === 'portfolio') downloadPortfolio();
+-  else if (act === 'account-register-link' || act === 'account-signin-link') { accountMode = act === 'account-register-link' ? 'register' : 'sign-in'; accountMessage = ''; }
++  else if (act === 'inbox-open') openInboxTask(+el.dataset.i);
++  else if (act === 'report-account') selectReportWorkspaceAccount(el.dataset.code);
++  else if (act === 'module-export') downloadModuleReport();
++  else if (act === 'account-register-link' || act === 'account-signin-link') {
++    accountMode = act === 'account-register-link' ? 'register' : 'sign-in';
++    accountMessage = '';
++    if (view === 'account') render();
++  }
+   else if (act.startsWith('account-')) accountAction(act);
+   else if (act === 'b-check') batchCheck(el.dataset.kind);
+   else if (act === 'b-add') { batch[el.dataset.kind].rows.push(newBatchRow()); render(); }
+@@ -3227,7 +3091,12 @@ function runAction(el) {
+   else if (act === 'del-row') { draft.rows.splice(+el.dataset.i, 1); draft.marks = null; render(); }
+   else if (act === 'next' || act === 'fwd') { const c = curIdx(); cursor = Math.min(cursor + 1, c >= TASKS.length ? TASKS.length : TASKS[c].date > today() ? c - 1 : c); render(); }
+   else if (act === 'prev') { cursor = Math.max(cursor - 1, 0); render(); }
+-  else if (act === 'open') { cursor = +el.dataset.i; if (location.hash === '#inbox') { view = 'inbox'; render(); } else location.hash = 'inbox'; }
++  else if (act === 'open') {
++    cursor = +el.dataset.i;
++    evening = false;
++    if (view === 'workbench') render();
++    else location.hash = 'workbench';
++  }
+   else if (act === 'startday') { state.opened[state.day] = 1; evening = false; cursor = null; saveLocal(); pushRemote(); render(); }
+   else if (act === 'closeday') { evening = true; render(); }
+   else if (act === 'resume') { evening = false; render(); }
+@@ -3237,7 +3106,7 @@ function runAction(el) {
+     if (!v) { alertBox = 'Put a name in before you start.'; return render(); }
+     state.me = { name: v, first: new Date().toISOString() }; nameBox = '';
+     saveLocal(); pushRemote(); recordAccess();
+-    if (location.hash.replace('#', '') !== 'how') location.hash = 'how'; else { view = 'how'; render(); }
++    if (location.hash !== '#inbox') location.hash = 'inbox'; else render();
+   }
+   else if (act === 'reset') { confirmReset = true; render(); }
+   else if (act === 'reset-no') { confirmReset = false; render(); }
+diff --git a/public/invoices.js b/public/invoices.js
+index b832896..7b67c49 100644
+--- a/public/invoices.js
++++ b/public/invoices.js
+@@ -84,7 +84,7 @@ function invoiceDetailHTML(id) {
+     const lines = journal.lines.map(([code, dr, cr]) => `<tr><td>${esc(code)} ${esc(ACC[code].name)}</td><td class="num">${money(dr)}</td><td class="num">${money(cr)}</td></tr>`).join('');
+     return heading + `<div class="grid2">${document}<section class="sheet prose"><h2 id="invoice-posted" tabindex="-1">Document posted</h2><p>This ${source.credit ? 'credit note' : 'invoice'} is recorded once in the company books.</p>
+       <div class="scroll"><table><thead><tr><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${lines}</tbody></table></div>
+-      <p>${esc(task.why)}</p><div class="actions">${back}<a class="btn" href="#journal-${task.id}">View audit entry</a><a class="btn" href="#${sales ? 'customers' : 'suppliers'}">${partyLabel} accounts</a></div></section></div>`;
++      <p>${esc(task.why)}</p><div class="actions"><a class="btn primary" href="#workbench">Return to daily work</a>${back}<a class="btn" href="#journal-${task.id}">View audit entry</a><a class="btn" href="#${sales ? 'customers' : 'suppliers'}">${partyLabel} accounts</a></div></section></div>`;
+   }
+   const parties = invoiceParties(source.kind).map(party => `<option value="${esc(party)}">${esc(party)}</option>`).join('');
+   const taxOptions = TAX_CODES.map(([code, label]) => `<option value="${code}">${code} · ${esc(label)}</option>`).join('');
+diff --git a/public/ledger-bank-stock-ui.js b/public/ledger-bank-stock-ui.js
+new file mode 100644
+index 0000000..46c8527
+--- /dev/null
++++ b/public/ledger-bank-stock-ui.js
+@@ -0,0 +1,290 @@
++/* Bank and stock module views. Posting and matching stay in the ledger workflow. */
++const bankWorkspaceTabs = [
++  ['bank', 'Transactions'],
++  ['bank-reconciliation', 'April reconciliation'],
++  ['may-bank-match', 'May statement sample'],
++];
++const stockWorkspaceTabs = [
++  ['products', 'Products'],
++  ['stock-movements', 'Movements'],
++  ['stock-count', 'Stock count'],
++];
++
++function bankStockTabs(label, tabs, active) {
++  return `<nav class="module-tabs" aria-label="${label}">${tabs.map(([route, text]) =>
++    `<a href="#${route}"${route === active ? ' class="active on" aria-current="page"' : ''}>${text}</a>`
++  ).join('')}</nav>`;
++}
++
++function bankStockHeader(label, description, tabs, active, action = '') {
++  return `<header class="module-heading"><div><h1>${label}</h1>${description ? `<p>${description}</p>` : ''}</div>${action}</header>
++    ${bankStockTabs(label, tabs, active)}`;
++}
++
++function bankAccountPanel(ledger, code, label) {
++  let balancePence = 0;
++  const rows = ledger.lines.filter(line => line.code === code).map(line => {
++    balancePence += Math.round(line.dr * 100) - Math.round(line.cr * 100);
++    return `<tr><td>${shortDate(line.date)}</td><td><a href="#journal-${esc(line.task)}">${esc(line.ref)}</a></td>
++      <td>${esc(line.desc)}</td><td class="num">${line.dr ? gbp(line.dr) : '—'}</td>
++      <td class="num">${line.cr ? gbp(line.cr) : '—'}</td><td class="num">${gbp(balancePence / 100)}</td></tr>`;
++  }).reverse().join('');
++  return `<section class="module-panel sheet"><div class="panel-head"><h2>${label}</h2>
++    <b class="num">${gbp(ledger.bal(code))}</b></div>
++    <div class="scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Reference</th><th scope="col">Details</th>
++    <th scope="col" class="num">Money in</th><th scope="col" class="num">Money out</th><th scope="col" class="num">Balance</th></tr></thead>
++    <tbody>${rows || '<tr><td colspan="6" class="quiet">No transactions posted to this account yet.</td></tr>'}</tbody></table></div>
++    <a href="#nominal-${code}">Open nominal account ${code}</a></section>`;
++}
++
++function bankWorkspaceHTML() {
++  const ledger = currentLedger();
++  return `<div class="module-page">${bankStockHeader('Bank', 'Review cash transactions and reconcile statement entries.', bankWorkspaceTabs, 'bank')}
++    ${bankAccountPanel(ledger, '1200', 'Northern Counties Bank · Current account')}
++    ${bankAccountPanel(ledger, '1230', 'Petty cash')}
++  </div>`;
++}
++
++function bankMissingEntriesPanel(lines) {
++  const missing = BANK_STATEMENT.filter(row => !lines.some(line => bankMatch(row, line)));
++  if (!missing.length) return '';
++  const currentTask = curIdx();
++  const date = today();
++  const items = missing.map(row => {
++    const index = TASKS.findIndex(task => task.id === row[5]);
++    const task = TASKS[index];
++    if (!task) return `<li>${esc(row[1])} · Investigate this statement item</li>`;
++    const text = esc(task.title);
++    if (task.date > date) return `<li>${text} · available ${shortDate(task.date)}</li>`;
++    if (invoiceSource(task)) return `<li><a href="#invoice-${esc(task.id)}">${text}</a></li>`;
++    if (index > currentTask) return `<li>${text} · finish earlier inbox items first</li>`;
++    return `<li><button class="btn small" data-act="open" data-i="${index}">${text}</button></li>`;
++  }).join('');
++  return `<section class="module-panel sheet prose"><h2>Missing from your cash book</h2>
++    <p>Open the source document and post the missing transaction. Bank charges and interest each need their own entry before you can match them.</p>
++    <details class="ref"><summary>${missing.length} statement item${missing.length === 1 ? '' : 's'} to post or investigate</summary>
++      <ul class="workspace-evidence">${items}</ul></details></section>`;
++}
++
++function bankOutstandingEntriesPanel(lines) {
++  const rows = lines.filter(line => line.status === 'unmatched').map(line => {
++    const explanation = APRIL_OUTSTANDING_TASKS.has(line.task)
++      ? line.dr ? 'Cheque lodgement in transit at 30 April' : 'Unpresented cheque at 30 April'
++      : 'Match to the statement or investigate before closing';
++    return `<tr><td><a href="#journal-${esc(line.task)}">${esc(line.ref)}</a></td>
++      <td class="num">${gbp(line.dr - line.cr)}</td><td>${explanation}</td></tr>`;
++  }).join('');
++  return `<section class="module-panel sheet prose"><h2>Explain the outstanding entries</h2>
++    <p>A cheque recorded in the books may clear after the statement date. Carry it forward as a timing difference and check it against the next statement.</p>
++    <div class="scroll"><table><thead><tr><th scope="col">Ledger reference</th><th scope="col" class="num">Amount</th>
++      <th scope="col">Explanation</th></tr></thead><tbody>${rows || '<tr><td colspan="3">No unmatched cash-book entries.</td></tr>'}</tbody></table></div>
++  </section>`;
++}
++
++function bankReconciliationWorkspaceHTML() {
++  const heading = bankStockHeader('Bank', 'Match the April statement to the entries in your books.', bankWorkspaceTabs, 'bank-reconciliation');
++  if (today() < APRIL_END && !state.done.t28) {
++    return `<div class="module-page">${heading}<section class="module-panel sheet">
++      <h2>April reconciliation</h2><p>The month-end statement arrives on 30 April.</p>
++      <div class="actions"><a class="btn" href="#inbox">Open inbox</a></div>
++    </section></div>`;
++  }
++
++  const reconciliation = recCalc();
++  const { lines, matches, unmatchedStatement, done, ready } = reconciliation;
++  const statementRows = BANK_STATEMENT.map(([date, details, out, incoming, id]) => {
++    const selected = matches[id];
++    const candidates = lines.filter(line => line.id === selected ||
++      (line.status === 'unmatched' && (incoming ? line.dr : line.cr)));
++    const options = candidates.map(line => {
++      const label = `${shortDate(line.date)} · ${line.ref} · ${line.desc} · ${gbp(line.dr || line.cr)}`;
++      return `<option value="${esc(line.id)}"${line.id === selected ? ' selected' : ''}>${esc(label)}</option>`;
++    }).join('');
++    const matchedLine = selected ? candidates.find(line => line.id === selected) : null;
++    const match = done && matchedLine
++      ? `<a href="#journal-${esc(matchedLine.task)}">${esc(matchedLine.ref)}</a>`
++      : `<select id="rec-${id}" data-f="rec-match" data-k="${id}" aria-label="${esc('Match ' + details)}"${options ? '' : ' disabled'}>
++        <option value="">${options ? 'Select a ledger entry' : 'No eligible entries'}</option>${options}</select>`;
++    return `<tr class="${selected ? 'matched' : ''}"><td>${shortDate(date)}</td><td>${esc(details)}</td>
++      <td class="num">${gbp(incoming - out)}</td><td>${match}</td></tr>`;
++  }).join('');
++  const ledgerRows = lines.map(line => {
++    const matched = line.status === 'matched';
++    return `<tr class="${matched ? 'matched' : ''}"><td>${shortDate(line.date)}</td>
++      <td><a href="#journal-${esc(line.task)}">${esc(line.ref)}</a><br><span class="quiet">${esc(line.desc)}</span></td>
++      <td class="num">${gbp(line.dr - line.cr)}</td><td>${matched ? 'Matched' : ready ? 'Outstanding' : 'Unmatched'}</td></tr>`;
++  }).join('');
++  const status = done ? 'Reconciled' : `${unmatchedStatement} unmatched`;
++  return `<div class="module-page">${heading}
++    ${recFeedback ? `<div id="rec-feedback" class="fb bad" role="alert" tabindex="-1">${esc(recFeedback)}</div>` : ''}
++    ${bankMissingEntriesPanel(lines)}
++    <div class="module-grid">
++      <section class="module-panel sheet"><div class="panel-head"><h2>April bank statement</h2><span class="module-badge ${done ? 'good' : 'warning'}">${status}</span></div>
++        <div class="scroll"><table class="rec-table"><thead><tr><th scope="col">Date</th><th scope="col">Details</th>
++          <th scope="col" class="num">Amount</th><th scope="col">Ledger match</th></tr></thead><tbody>${statementRows}</tbody></table></div>
++      </section>
++      <section class="module-panel sheet"><h2>April bank ledger</h2>
++        <div class="scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Reference</th>
++          <th scope="col" class="num">Amount</th><th scope="col">Status</th></tr></thead>
++          <tbody>${ledgerRows || '<tr><td colspan="4" class="quiet">No bank entries posted yet.</td></tr>'}</tbody></table></div>
++      </section>
++    </div>
++    ${bankOutstandingEntriesPanel(lines)}
++    <section class="module-panel sheet">${recSumHTML(reconciliation)}</section>
++  </div>`;
++}
++
++function mayBankWorkspaceHTML() {
++  return `<div class="module-page">${bankStockTabs('Bank', bankWorkspaceTabs, 'may-bank-match')}${mayBankMatchHTML()}</div>`;
++}
++
++function stockInteger(value, fallback = null) {
++  return Number.isSafeInteger(value) ? value : fallback;
++}
++
++function stockCaseMovements(journals) {
++  const movements = journals.filter(journal => journal.mode === 'guided').flatMap(journal => {
++    const account = journal.id === 'm08' ? '1001' : '5000';
++    const line = journal.lines.find(entry => entry[0] === account);
++    if (!line) return [];
++    return [{
++      date: journal.date,
++      code: '—',
++      label: journal.title,
++      quantity: null,
++      pence: Math.round((line[1] - line[2]) * 100),
++      href: '#journal-' + journal.id,
++      ref: journal.doc.ref || journal.doc.kind,
++    }];
++  });
++
++  const caseMovements = [
++    ['may-despatch', 'Dinner sets despatched', 'DN-0507'],
++    ['may-return', 'Damaged returns to quarantine', 'RET-0519'],
++  ];
++  for (const [id, label, ref] of caseMovements) {
++    const move = state.campaign[id]?.stock;
++    const step = campaignById.get(id);
++    if (!move || !step) continue;
++    movements.push({
++      date: step.date, code: move.product, label, ref,
++      quantity: stockInteger(id === 'may-return' ? move.quarantine : move.quantity),
++      pence: stockInteger(move.costPence),
++      href: '#campaign-' + id,
++    });
++  }
++  const receipt = state.campaign['goods-receipt'];
++  const receiptStep = campaignById.get('goods-receipt');
++  const accrual = state.campaign['goods-accrual'];
++  if (receipt && receiptStep) {
++    movements.push({
++      date: receiptStep.date, code: receipt.sku, label: 'Serving bowls received', ref: receipt.receiptRef,
++      quantity: stockInteger(receipt.qtyReceived), pence: null, href: '#campaign-goods-receipt',
++    });
++  }
++  const accrualJournal = journals.find(journal => journal.id === 'c-goods-accrual');
++  if (accrual && accrualJournal) {
++    movements.push({
++      date: accrualJournal.date, code: receipt?.sku, label: 'Serving bowls valued at May close', ref: accrual.receiptRef,
++      quantity: null, pence: stockInteger(accrual.netPence), href: '#journal-c-goods-accrual',
++    });
++  }
++  return movements.sort((a, b) => a.date.localeCompare(b.date));
++}
++
++function stockMovementsPanel(movements, recent = false) {
++  const rows = (recent ? movements.slice(-3) : [...movements].reverse()).map(move => {
++    const quantity = stockInteger(move.quantity);
++    return `<tr><td>${shortDate(move.date)}</td><td>${esc(move.label)}</td><td>${esc(move.code || '—')}</td>
++      <td><a href="${esc(move.href)}">${esc(move.ref || 'Open source')}</a></td>
++      <td class="num">${quantity === null ? '—' : quantity > 0 ? '+' + quantity : quantity}</td>
++      <td class="num">${move.pence === null ? '—' : gbp(move.pence / 100)}</td></tr>`;
++  }).join('');
++  return `<section class="module-panel sheet"><h2>${recent ? 'Recent movements' : 'Stock movements'}</h2>
++    <div class="scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Movement</th><th scope="col">Product</th>
++      <th scope="col">Source</th><th scope="col" class="num">Quantity</th><th scope="col" class="num">Book amount</th></tr></thead>
++      <tbody>${rows || '<tr><td colspan="6" class="quiet">No stock activity recorded yet.</td></tr>'}</tbody></table></div></section>`;
++}
++
++function stockProductsPanel(ledger) {
++  const opening = Boolean(state.done.m08);
++  const order = state.campaign.po;
++  const receipt = state.campaign['goods-receipt'];
++  const accrual = state.campaign['goods-accrual'];
++  const movements = Object.values(state.campaign).map(record => record?.stock).filter(Boolean);
++  const catalogue = [...PRODUCTS, {
++    code: 'SW-BOWL', name: 'Stoneware serving bowls', group: 'Ceramics', supplier: 'Calder Ceramics Ltd', closing: 0,
++  }];
++  const filter = listFilter.trim().toLowerCase();
++  const rows = catalogue.filter(product => [product.code, product.name, product.group, product.supplier]
++    .join(' ').toLowerCase().includes(filter)).map(product => {
++    const related = movements.filter(move => move.product === product.code);
++    const dinnerSet = product.code === 'DIN-STONE';
++    const bowls = product.code === 'SW-BOWL';
++    const quantity = dinnerSet && opening
++      ? 50 + related.reduce((total, move) => total + stockInteger(move.quantity, 0), 0)
++      : bowls && receipt ? stockInteger(receipt.qtyReceived) : null;
++    const quarantined = related.reduce((total, move) => total + stockInteger(move.quarantine, 0), 0);
++    const openingPence = opening ? Math.round(product.closing * 100) : 0;
++    const accrualPence = bowls ? stockInteger(accrual?.netPence, 0) : 0;
++    const value = openingPence + accrualPence + related.reduce((total, move) => total + stockInteger(move.costPence, 0), 0);
++    const unitPence = dinnerSet && opening ? openingPence / 50 : bowls ? stockInteger(receipt?.unitPence ?? order?.unitPence) : null;
++    const onOrder = bowls ? stockInteger(receipt?.qtyOutstanding ?? order?.qtyOrdered) : dinnerSet && opening ? 0 : null;
++    const openOrder = onOrder !== null && bowls && order ? `<a href="#campaign-${receipt ? 'goods-receipt' : 'po'}">${onOrder}</a>` : onOrder ?? '—';
++    return `<tr><td><strong>${esc(product.name)}</strong><br><span class="quiet">${esc(product.code)}</span></td>
++      <td class="num">${quantity ?? '—'}</td><td class="num">${quarantined || (quantity !== null ? '0' : '—')}</td>
++      <td class="num">${unitPence === null ? '—' : gbp(unitPence / 100)}</td><td class="num">${openOrder}</td>
++      <td class="num">${gbp(value / 100)}</td></tr>`;
++  }).join('');
++  return `<div class="module-heading">${filterRow('Search products')}<a class="btn primary" href="#stock-movements">Open movements</a></div>
++    <section class="module-panel sheet"><div class="scroll"><table><thead><tr><th scope="col">Product</th>
++      <th scope="col" class="num">On hand</th><th scope="col" class="num">Quarantine</th><th scope="col" class="num">Unit cost</th>
++      <th scope="col" class="num">On order</th><th scope="col" class="num">Value in books</th></tr></thead>
++      <tbody>${rows || '<tr><td colspan="6" class="quiet">No products match that search.</td></tr>'}
++      <tr class="tot"><td colspan="5"><a href="#nominal-1001">Stock control account</a></td><td class="num">${gbp(ledger.bal('1001'))}</td></tr>
++      </tbody></table></div>
++      ${receipt && !accrual ? '<p class="quiet">The new bowls are counted on hand. Their value is posted during the close.</p>' : ''}
++    </section>`;
++}
++
++function stockCountPanel(journals) {
++  const countIndex = TASKS.findIndex(task => task.id === 'm08');
++  const ready = curIdx() === countIndex && today() >= TASKS[countIndex].date;
++  const countJournal = journals.find(journal => journal.id === 'm08');
++  const stock = countJournal?.lines.find(line => line[0] === '1001');
++  const accrual = state.campaign['goods-accrual'];
++  const accrualReady = aprilReady() && nextCampaignStep()?.id === 'goods-accrual';
++  const action = countJournal
++    ? '<a href="#journal-m08">Open posted journal</a>'
++    : ready ? `<button class="btn primary" data-act="open" data-i="${countIndex}">Open stock count</button>` : '—';
++  const rows = [
++    `<tr><td>30 Apr 2026</td><td>April stock count</td>
++      <td class="num">${stock ? gbp(stock[1] - stock[2]) : '—'}</td>
++      <td><span class="module-badge${countJournal ? ' good' : ready ? ' warning' : ''}">${countJournal ? 'Posted' : ready ? 'Ready' : 'Scheduled'}</span></td>
++      <td>${action}</td></tr>`,
++  ];
++  if (accrual || accrualReady) {
++    const net = stockInteger(accrual?.netPence);
++    rows.push(`<tr><td>31 May 2026</td><td>May goods received at cut-off</td>
++      <td class="num">${net === null ? '—' : gbp(net / 100)}</td><td><span class="module-badge ${accrual ? 'good' : 'warning'}">${accrual ? 'Posted' : 'Ready'}</span></td>
++      <td>${accrual ? '<a href="#journal-c-goods-accrual">Open posted journal</a>'
++        : '<a class="btn primary" href="#campaign-goods-accrual">Open cut-off worksheet</a>'}</td></tr>`);
++  }
++  return `<section class="module-panel sheet"><h2>Stock counts and cut-off</h2>
++    <div class="scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Record</th>
++      <th scope="col" class="num">Posted value</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
++      <tbody>${rows.join('')}</tbody></table></div></section>`;
++}
++
++function stockWorkspaceHTML() {
++  const journals = caseJournals();
++  let content;
++  if (view === 'stock-count') content = stockCountPanel(journals);
++  else {
++    const moves = stockCaseMovements(journals);
++    content = view === 'stock-movements'
++      ? stockMovementsPanel(moves)
++      : stockProductsPanel(caseLedger()) + stockMovementsPanel(moves, true);
++  }
++  return `<div class="module-page">${bankStockHeader('Stock', '', stockWorkspaceTabs, view)}${content}</div>`;
++}
+diff --git a/public/ledger-reports-ui.js b/public/ledger-reports-ui.js
+new file mode 100644
+index 0000000..491d4e6
+--- /dev/null
++++ b/public/ledger-reports-ui.js
+@@ -0,0 +1,321 @@
++/* Financial statements use the case ledger. The trial balance includes all posted practice work. */
++const REPORT_WORKSPACE_TABS = [
++  ['profit-and-loss', 'Profit and loss'],
++  ['balance-sheet', 'Balance sheet'],
++  ['trial-balance', 'Trial balance'],
++  ['vat-return', 'VAT return'],
++  ['audit-trail', 'Audit trail'],
++];
++const REPORT_PROFIT_GROUPS = ['INC', 'COS', 'OH', 'INT'];
++const REPORT_VAT_LABELS = [
++  'VAT due on sales and other outputs',
++  'VAT due on qualifying EU acquisitions into Northern Ireland',
++  'Total VAT due',
++  'VAT reclaimed on purchases and other inputs',
++  'Net VAT payable or recoverable',
++  'Total sales and other outputs excluding VAT',
++  'Total purchases and other inputs excluding VAT',
++  'Qualifying goods supplied from Northern Ireland to the EU',
++  'Qualifying goods acquired into Northern Ireland from the EU',
++];
++let reportWorkspaceAccount = 'sales';
++
++const reportPence = amount => Math.round(amount * 100);
++const reportAccountCodes = groups => ACCOUNTS.filter(([, , group]) => groups.includes(group)).map(([code]) => code);
++const reportSection = title => ({ title });
++const reportAmount = (key, label, value, codes = [], sign = 1, style = '') => ({ key, label, value, codes, sign, style });
++
++function reportWorkspaceMonth() {
++  if (Object.hasOwn(REPORT_MONTHS, reportMonth)) return reportMonth;
++  const latest = reportDate().slice(0, 7);
++  return Object.keys(REPORT_MONTHS).filter(month => latest >= month).at(-1) || '2026-04';
++}
++
++function selectReportWorkspaceAccount(code) {
++  reportWorkspaceAccount = code;
++  render();
++  document.getElementById('report-account-' + code)?.focus({ preventScroll: true });
++}
++
++function reportWorkspaceTabs(current) {
++  return `<nav class="module-tabs" aria-label="Reports">${REPORT_WORKSPACE_TABS.map(([id, label]) =>
++    `<a href="#${id}"${id === current ? ' class="active on" aria-current="page"' : ''}>${label}</a>`
++  ).join('')}</nav>`;
++}
++
++function reportWorkspacePeriod(key, report) {
++  if (report === 'vat-return') return '<p class="module-report-period"><strong>VAT period</strong> <time datetime="2026-04-01">1 April</time> to <time datetime="2026-06-30">30 June 2026</time></p>';
++  return `<div class="actions module-report-period"><label for="statement-month">Reporting period</label>
++    <select id="statement-month" data-f="statement-month">${Object.entries(REPORT_MONTHS).map(([month, period]) =>
++      `<option value="${month}"${key === month ? ' selected' : ''}>${esc(period.label)}</option>`
++    ).join('')}</select></div>`;
++}
++
++function reportNominalRows(ledger, group, sign, excluded = []) {
++  return ACCOUNTS.filter(([code, , type]) => type === group && !excluded.includes(code) && reportPence(ledger.bal(code)) !== 0)
++    .map(([code, label]) => reportAmount(code, label, sign * ledger.bal(code), [code], sign));
++}
++
++function reportProfitRows(ledger) {
++  const m = ledger.m;
++  const otherIncome = reportNominalRows(ledger, 'INC', -1, ['4000']);
++  return [
++    reportAmount('sales', 'Sales', -ledger.bal('4000'), ['4000'], -1, 'sub'),
++    ...otherIncome,
++    ...(otherIncome.length ? [reportAmount('revenue', 'Total income', m.sales, reportAccountCodes(['INC']), -1, 'sub')] : []),
++    reportAmount('cost-of-sales', 'Cost of sales', -m.cos, reportAccountCodes(['COS']), -1),
++    reportAmount('gross-profit', 'Gross profit', m.gp, reportAccountCodes(['INC', 'COS']), -1, 'tot'),
++    reportSection('Operating expenses'),
++    ...reportNominalRows(ledger, 'OH', -1),
++    reportAmount('overheads', 'Total operating expenses', -m.overheads, reportAccountCodes(['OH']), -1, 'sub'),
++    reportAmount('operating-profit', 'Operating profit', m.opProfit, reportAccountCodes(['INC', 'COS', 'OH']), -1, 'sub'),
++    ...reportNominalRows(ledger, 'INT', -1),
++    reportAmount('profit-before-tax', 'Profit before tax', m.np, reportAccountCodes(REPORT_PROFIT_GROUPS), -1, 'tot'),
++  ];
++}
++
++function reportBalanceRows(ledger) {
++  const m = ledger.m;
++  const taxCodes = ['2200', '2201'];
++  return [
++    reportSection('Fixed assets'),
++    ...reportNominalRows(ledger, 'FA', 1),
++    reportAmount('net-fixed-assets', 'Net fixed assets', m.fa, reportAccountCodes(['FA']), 1, 'sub'),
++    reportSection('Current assets'),
++    ...reportNominalRows(ledger, 'CA', 1),
++    ...(m.vatRecoverable > 0 ? [reportAmount('vat-recoverable', 'VAT recoverable', m.vatRecoverable, taxCodes, 1)] : []),
++    reportAmount('current-assets', 'Total current assets', m.ca, [], 1, 'sub'),
++    reportSection('Current liabilities'),
++    ...reportNominalRows(ledger, 'CL', -1, taxCodes),
++    ...(m.vatRecoverable < 0 ? [reportAmount('vat-payable', 'VAT payable', -m.vatRecoverable, taxCodes, -1)] : []),
++    reportAmount('current-liabilities', 'Total current liabilities', m.cl, [], 1, 'sub'),
++    reportAmount('net-current-assets', 'Net current assets', m.nca, [], 1, 'sub'),
++    ...reportNominalRows(ledger, 'LTL', -1),
++    reportAmount('net-assets', 'Net assets', m.netAssets, [], 1, 'tot'),
++    reportSection('Capital and reserves'),
++    ...reportNominalRows(ledger, 'EQ', -1),
++    reportAmount('profit-to-date', 'Profit to date', m.np, reportAccountCodes(REPORT_PROFIT_GROUPS), -1),
++    reportAmount('equity', 'Total equity', m.equity, [], 1, 'tot'),
++  ];
++}
++
++function reportTrialRows(ledger) {
++  return ACCOUNTS.flatMap(([code, label]) => {
++    const amount = ledger.bal(code);
++    return reportPence(amount) ? [{ key: code, label, codes: [code], sign: 1, value: amount,
++      debit: Math.max(0, amount), credit: Math.max(0, -amount) }] : [];
++  });
++}
++
++function reportTrialTotals(rows) {
++  const pence = field => rows.reduce((total, row) => total + reportPence(row[field]), 0);
++  return { debit: pence('debit') / 100, credit: pence('credit') / 100 };
++}
++
++function reportVatRows(asOf) {
++  const boxes = campaignVatBoxes(asOf);
++  return boxes.map((value, index) => ({
++    key: 'vat-' + (index + 1), box: index + 1,
++    label: index === 4 ? boxes[2] > boxes[3] ? 'Net VAT payable' : boxes[2] < boxes[3] ? 'Net VAT recoverable' : 'Net VAT balance' : REPORT_VAT_LABELS[index],
++    value, style: index === 4 ? 'tot' : '',
++  }));
++}
++
++function reportWorkspaceModel(report) {
++  const month = reportWorkspaceMonth();
++  const period = REPORT_MONTHS[month];
++  const label = REPORT_WORKSPACE_TABS.find(([id]) => id === report)?.[1];
++  if (report === 'vat-return') {
++    const details = campaignVatDetails(QUARTER_END);
++    return { report, label, month, periodName: 'April to June 2026', periodCode: '2026-q2', ledger: caseLedger(QUARTER_END),
++      rows: reportVatRows(QUARTER_END), details, hasData: details.length > 0, defaultAccount: 'vat-1' };
++  }
++  const ledger = report === 'profit-and-loss' ? caseRange(period.from, period.to)
++    : report === 'trial-balance' ? currentLedger(period.to) : caseLedger(period.to);
++  const model = { report, label, month, periodName: period.label, periodCode: month, periodEnd: period.to,
++    ledger, hasData: ledger.lines.length > 0 };
++  if (report === 'trial-balance') {
++    const rows = reportTrialRows(ledger);
++    return { ...model, rows, totals: reportTrialTotals(rows), defaultAccount: '4000' };
++  }
++  if (report === 'balance-sheet') {
++    return { ...model, rows: reportBalanceRows(ledger), defaultAccount: '1200' };
++  }
++  return { ...model, rows: reportProfitRows(ledger), defaultAccount: 'sales' };
++}
++
++function reportSelectedRow(model) {
++  const choices = model.rows.filter(row => row.box || row.codes?.length);
++  return choices.find(row => row.key === reportWorkspaceAccount)
++    || choices.find(row => row.key === model.defaultAccount)
++    || choices[0];
++}
++
++function reportRowLabel(row, selected) {
++  if (!row.box && !row.codes?.length) return esc(row.label);
++  return `<button type="button" class="btn small ghost module-report-row-button" id="report-account-${row.key}" data-act="report-account"
++    data-code="${row.key}" aria-pressed="${row.key === selected?.key}">${esc(row.label)}</button>`;
++}
++
++function reportStatementTable(model, selected) {
++  const rows = model.rows.map(row => row.title
++    ? `<tr class="grp"><td colspan="2">${esc(row.title)}</td></tr>`
++    : `<tr class="${row.style}${row.key === selected?.key ? ' module-selected' : ''}" data-report-row="${row.key}">
++      <td>${reportRowLabel(row, selected)}</td><td class="num">${gbp(row.value)}</td></tr>`);
++  return `<div class="scroll"><table class="module-report-table">
++    <thead><tr><th scope="col">Account</th><th scope="col" class="num">Amount</th></tr></thead><tbody>${rows.join('')}</tbody>
++  </table></div>`;
++}
++
++function reportTrialTable(model, selected) {
++  const rows = model.rows.map(row => `<tr class="${row.key === selected?.key ? 'module-selected' : ''}" data-report-row="${row.key}">
++    <td class="code">${row.key}</td><td>${reportRowLabel(row, selected)}</td>
++    <td class="num">${row.debit ? gbp(row.debit) : '—'}</td><td class="num">${row.credit ? gbp(row.credit) : '—'}</td></tr>`);
++  return `<div class="scroll"><table class="module-report-table"><thead><tr>
++    <th scope="col">Code</th><th scope="col">Account</th><th class="num" scope="col">Debit</th><th class="num" scope="col">Credit</th>
++    </tr></thead><tbody>${rows.join('')}</tbody><tfoot><tr class="tot"><th colspan="2" scope="row">Totals</th>
++    <td class="num">${gbp(model.totals.debit)}</td><td class="num">${gbp(model.totals.credit)}</td></tr></tfoot></table></div>`;
++}
++
++function reportVatTable(model, selected) {
++  const rows = model.rows.map(row => `<tr class="${row.style}${row.key === selected?.key ? ' module-selected' : ''}" data-report-row="${row.key}">
++    <td class="code">Box ${row.box}</td><td>${reportRowLabel(row, selected)}</td><td class="num">${gbp(row.value)}</td></tr>`);
++  return `<div class="scroll"><table class="module-report-table"><thead><tr>
++    <th scope="col">Box</th><th scope="col">Description</th><th scope="col" class="num">Amount</th>
++    </tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
++}
++
++function reportSourceJournals(ledger, row) {
++  const codes = new Set(row.codes);
++  const sources = new Map();
++  for (const line of ledger.lines) {
++    if (!codes.has(line.code)) continue;
++    const item = sources.get(line.task) || { id: line.task, date: line.date, ref: line.ref, desc: line.desc, pence: 0 };
++    item.pence += row.sign * (reportPence(line.dr) - reportPence(line.cr));
++    sources.set(line.task, item);
++  }
++  return [...sources.values()].filter(item => item.pence !== 0);
++}
++
++function reportVatSources(details, box) {
++  if ([1, 3, 6].includes(box)) return details.filter(item => item.side === 'sale');
++  if ([4, 7].includes(box)) return details.filter(item => item.side === 'purchase');
++  return box === 5 ? details : [];
++}
++
++function reportSourceTable(rows) {
++  return `<div class="scroll"><table class="module-report-sources"><thead><tr>
++    <th scope="col">Source transaction</th><th class="num" scope="col">Amount</th></tr></thead><tbody>
++    ${rows.map(item => `<tr><td><a href="#journal-${esc(item.id)}">${esc(item.ref)}</a>
++      <small>${shortDate(item.date)} · ${esc(item.desc)}</small></td><td class="num">${gbp(item.pence / 100)}</td></tr>`).join('')}
++    </tbody></table></div>`;
++}
++
++function reportVatSourceTable(rows) {
++  return `<div class="scroll"><table class="module-report-sources"><thead><tr>
++    <th scope="col">Source transaction</th><th class="num" scope="col">Net</th><th class="num" scope="col">VAT</th></tr></thead><tbody>
++    ${rows.map(item => `<tr><td><a href="#journal-${esc(item.id)}">${esc(item.ref)}</a>
++      <small>${shortDate(item.date)} · ${item.side === 'sale' ? 'Sale' : 'Purchase'} · ${esc(item.code)}</small></td>
++      <td class="num">${gbp(item.net)}</td><td class="num">${gbp(item.vat)}</td></tr>`).join('')}
++    </tbody></table></div>`;
++}
++
++function reportSourcesPanel(model, selected) {
++  const selection = selected?.box ? 'Box ' + selected.box + ' · ' + selected.label : selected?.label;
++  const rows = !selected ? [] : selected.box
++    ? reportVatSources(model.details, selected.box)
++    : reportSourceJournals(model.ledger, selected);
++  const amount = model.report === 'trial-balance' ? Math.abs(selected?.value ?? 0) : selected?.value;
++  const detail = !rows.length ? '<p class="quiet">No posted transactions support this line in the selected period.</p>'
++    : selected.box ? reportVatSourceTable(rows) : reportSourceTable(rows);
++  return `<aside class="module-panel sheet module-report-detail" aria-labelledby="report-source-title">
++    <div class="panel-head"><h2 id="report-source-title">Drill-down</h2><a href="#audit-trail">Audit trail</a></div>
++    ${selection ? `<div class="panel-head module-report-selection" aria-live="polite">
++      <h3>${esc(selection)}</h3><strong class="num">${gbp(amount)}${model.report === 'trial-balance' ? selected.value < 0 ? ' Cr' : ' Dr' : ''}</strong>
++    </div>` : ''}${detail}</aside>`;
++}
++
++function reportReconciliation(model) {
++  if (model.report === 'balance-sheet') {
++    const { netAssets, equity } = model.ledger.m;
++    const difference = reportPence(netAssets) - reportPence(equity);
++    return { agrees: difference === 0, message: difference ? 'Net assets and equity differ by ' + gbp(Math.abs(difference) / 100) : 'Net assets equal equity' };
++  }
++  if (model.report === 'trial-balance') {
++    const difference = reportPence(model.totals.debit) - reportPence(model.totals.credit);
++    return { agrees: difference === 0, message: difference ? 'Debits and credits differ by ' + gbp(Math.abs(difference) / 100) : 'Debits equal credits' };
++  }
++  if (model.report === 'vat-return') {
++    const { outputVat, inputVat } = model.ledger.m;
++    const agrees = reportPence(outputVat) === reportPence(model.rows[0].value) && reportPence(inputVat) === reportPence(model.rows[3].value);
++    return { agrees, message: agrees ? 'VAT agrees with the ledger' : 'VAT differs from the ledger' };
++  }
++  return null;
++}
++
++function reportWorkspaceHTML(report) {
++  const model = reportWorkspaceModel(report);
++  const selected = reportSelectedRow(model);
++  const status = model.hasData && reportReconciliation(model);
++  const table = !model.hasData ? '<p class="quiet">No journals have been posted for this report.</p>'
++    : report === 'vat-return' ? reportVatTable(model, selected)
++      : report === 'trial-balance' ? reportTrialTable(model, selected)
++        : reportStatementTable(model, selected);
++  const periodText = report === 'vat-return' ? 'Simulated return from posted case journals'
++    : report === 'profit-and-loss' ? 'Month ended ' + shortDate(model.periodEnd) + ' 2026'
++      : 'As at ' + shortDate(model.periodEnd) + ' 2026';
++  return `<section class="module-page module-report-workspace" aria-labelledby="reports-title">
++    <header class="module-heading"><h1 id="reports-title">Reports</h1></header>
++    ${reportWorkspaceTabs(report)}
++    <div class="panel-head module-report-toolbar">
++      ${reportWorkspacePeriod(model.month, report)}
++      <button type="button" class="btn" data-act="module-export"${model.hasData ? '' : ' disabled'}>Export CSV</button>
++    </div>
++    <div${model.hasData ? ' class="module-grid"' : ''}>
++      <section class="module-panel sheet" aria-labelledby="report-statement-title">
++        <div class="panel-head"><h2 id="report-statement-title">${esc(model.label)}</h2>
++          ${status ? `<span class="module-badge ${status.agrees ? 'good' : 'warning'}">${esc(status.message)}</span>` : ''}
++        </div>
++        <p class="quiet">${esc(periodText)}</p>
++        ${table}
++      </section>
++      ${model.hasData ? reportSourcesPanel(model, selected) : ''}
++    </div>
++  </section>`;
++}
++
++function reportCsvCell(value) {
++  if (typeof value === 'number') return value.toFixed(2);
++  let text = String(value ?? '');
++  // Prefix text that a spreadsheet might otherwise execute as a formula.
++  if (/^\s*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;
++  return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
++}
++
++function reportCsvRows(model) {
++  if (model.report === 'vat-return') return [
++    ['Box', 'Description', 'Amount (GBP)'],
++    ...model.rows.map(row => ['Box ' + row.box, row.label, row.value]),
++    [],
++    ['Date', 'Journal', 'Reference', 'Tax code', 'Side', 'Net (GBP)', 'VAT (GBP)'],
++    ...model.details.map(item => [item.date, item.id, item.ref, item.code, item.side, item.net, item.vat]),
++  ];
++  if (model.report === 'trial-balance') return [
++    ['Code', 'Account', 'Debit (GBP)', 'Credit (GBP)'],
++    ...model.rows.map(row => [row.key, row.label, row.debit, row.credit]),
++    ['', 'Totals', model.totals.debit, model.totals.credit],
++  ];
++  return [
++    ['Account', 'Amount (GBP)'],
++    ...model.rows.map(row => row.title ? [row.title, ''] : [row.label, row.value]),
++  ];
++}
++
++function downloadModuleReport() {
++  if (!REPORT_WORKSPACE_TABS.some(([id]) => id === view) || view === 'audit-trail') return;
++  const model = reportWorkspaceModel(view);
++  if (!model.hasData) return;
++  const rows = [[US, model.label, model.periodName], [], ...reportCsvRows(model)];
++  const csv = rows.map(row => row.map(reportCsvCell).join(',')).join('\r\n') + '\r\n';
++  browserDownload('kestrel-lane-' + model.report + '-' + model.periodCode + '.csv', csv, 'text/csv;charset=utf-8');
++}
+diff --git a/public/ledger-trade-ui.js b/public/ledger-trade-ui.js
+new file mode 100644
+index 0000000..f861f16
+--- /dev/null
++++ b/public/ledger-trade-ui.js
+@@ -0,0 +1,381 @@
++const { salesWorkspaceHTML, purchasesWorkspaceHTML } = (() => {
++  const salesTabs = [
++    ['sales', 'Invoices'],
++    ['sales-credits', 'Credit notes'],
++    ['sales-receipts', 'Receipts'],
++    ['customers', 'Customers'],
++  ];
++  const purchaseTabs = [
++    ['purchases', 'Bills'],
++    ['purchase-orders', 'Purchase orders'],
++    ['goods-received', 'Goods received'],
++    ['supplier-payments', 'Payments'],
++    ['suppliers', 'Suppliers'],
++  ];
++
++  function tabs(label, links, selected) {
++    return `<nav class="module-tabs" aria-label="${label}">${links.map(([route, text]) =>
++      `<a href="#${route}"${route === selected ? ' aria-current="page"' : ''}>${text}</a>`).join('')}</nav>`;
++  }
++
++  function table(label, columns, rows, emptyMessage) {
++    return `<div class="scroll"><table aria-label="${label}">
++      <thead><tr>${columns.map(col => Array.isArray(col)
++        ? `<th scope="col" class="num">${col[0]}</th>`
++        : `<th scope="col">${col}</th>`).join('')}</tr></thead>
++      <tbody>${rows.join('') || `<tr><td colspan="${columns.length}" class="quiet">${emptyMessage}</td></tr>`}</tbody>
++    </table></div>`;
++  }
++
++  function badge(text, tone = 'neutral') {
++    return `<span class="module-badge" data-tone="${tone}">${text}</span>`;
++  }
++
++  function pounds(pence) {
++    return gbp(pence / 100);
++  }
++
++  function day(date) {
++    return date ? shortDate(date) : '—';
++  }
++
++  function refOf(journal) {
++    return journal.doc.ref || journal.doc.kind;
++  }
++
++  function journalHref(journal) {
++    return '#journal-' + esc(journal.id);
++  }
++
++  function partyHref(party) {
++    return '#record-' + party.code.toLowerCase();
++  }
++
++  function partyCell(journal) {
++    const party = PARTY[journal.party];
++    return party ? `<a href="${partyHref(party)}">${esc(party.name)}</a>` : '—';
++  }
++
++  function referenceCell(journal, href = journalHref(journal)) {
++    return `<td><a href="${href}">${esc(refOf(journal))}</a></td>`;
++  }
++
++  function activeStep() {
++    return aprilReady() ? nextCampaignStep()?.id : '';
++  }
++
++  function stepLink(id, label, active, primary = false) {
++    if (active !== id && !state.campaign[id]) return '';
++    return `<a class="btn ${primary ? 'primary' : 'small'}" href="#campaign-${id}">${label}</a>`;
++  }
++
++  function journalData(kind, date) {
++    const journals = postedJournals(date);
++    const data = contactOpenData(kind, date, journals);
++    const byId = new Map(journals.map(j => [j.id, j]));
++    const reversed = new Map(journals.filter(j => j.reverses).map(j => [j.reverses, j]));
++    const items = journals.filter(j => !j.reverses && PARTY[j.party]?.kind === kind).reverse();
++    return { data, byId, reversed, items };
++  }
++
++  function invoiceBadge(item, gross, reversed, date) {
++    if (reversed) return badge('Reversed');
++    if (item.open === 0) return badge('Settled', 'good');
++    if (item.due && item.due < date) return badge('Overdue', 'warning');
++    if (item.open < gross) return badge('Part paid', 'warning');
++    return badge('Open');
++  }
++
++  function creditBadge(item, original, reversed) {
++    if (reversed) return badge('Reversed');
++    if (item.open === 0) return badge('Allocated', 'good');
++    if (Math.abs(item.open) < original) return badge('Part allocated', 'warning');
++    return badge('Unallocated');
++  }
++
++  function allocationRows(journal, books) {
++    return books.data.applied.filter(allocation => allocation.debit === journal.id).map(allocation => {
++      const source = books.byId.get(allocation.credit);
++      const type = txInfo(source).type === 'SC' ? 'Credit note' : 'Receipt';
++      return `<tr><td><a href="${journalHref(source)}">${esc(refOf(source))}</a><br><small class="quiet">${type} · ${day(allocation.date)}</small></td>
++        <td class="num">${pounds(allocation.pence)}</td></tr>`;
++    });
++  }
++
++  function invoiceDetail(journal, books, date) {
++    if (!journal) {
++      return '<aside class="module-panel" aria-label="Invoice details"><h2>Invoice details</h2><p class="quiet">Posted invoices and their allocations appear here.</p></aside>';
++    }
++    const reversal = books.reversed.get(journal.id);
++    const item = books.data.byId.get(journal.id) || { open: 0, due: null };
++    const party = PARTY[journal.party];
++    const gross = contactAmount(journal, '1100', 1);
++    const vat = contactAmount(journal, '2200', -1);
++    const started = day(journal.date);
++    const allocations = allocationRows(journal, books);
++    const summary = table('Invoice totals', ['Amount type', ['Amount']], [
++      `<tr><td>Net</td><td class="num">${pounds(gross - vat)}</td></tr>`,
++      `<tr><td>VAT</td><td class="num">${pounds(vat)}</td></tr>`,
++      `<tr><td>Total</td><td class="num">${pounds(gross)}</td></tr>`,
++      `<tr class="tot"><td>Outstanding</td><td class="num">${pounds(item.open)}</td></tr>`,
++    ], '');
++    return `<aside class="module-panel" aria-labelledby="invoice-detail-heading">
++      <div class="panel-head"><h2 id="invoice-detail-heading">Invoice details</h2>${invoiceBadge(item, gross, reversal, date)}</div>
++      <h3>${esc(refOf(journal))}</h3>
++      <p><a href="${partyHref(party)}">${esc(party.name)}</a></p>
++      <p class="quiet">Posted ${started}${item.due ? ' · Due ' + day(item.due) : ''}</p>
++      ${summary}
++      <h3>Receipts and credits</h3>
++      ${allocations.length ? table('Allocations for this invoice', ['Reference', ['Applied']], allocations, '')
++        : `<p class="quiet">${reversal ? `Reversed by <a href="${journalHref(reversal)}">${esc(reversal.title)}</a>.` : 'There are no allocations on this invoice.'}</p>`}
++      <div class="actions">
++        <a class="btn small" href="${journalHref(journal)}">View journal</a>
++        ${invoiceTask(GUIDED_JOURNALS.get(journal.id)) === 'sales' ? `<a class="btn small" href="#invoice-${esc(journal.id)}">Original invoice</a>` : ''}
++        <a class="btn small" href="${partyHref(party)}">Customer account</a>
++      </div>
++    </aside>`;
++  }
++
++  function salesInvoices(books, date) {
++    const invoices = books.items.filter(j => txInfo(j).type === 'SI' && contactAmount(j, '1100', 1) > 0);
++    const selected = invoices.find(j => j.id === tradeSelection) || invoices[0];
++    const rows = invoices.map(journal => {
++      const reversal = books.reversed.get(journal.id);
++      const item = books.data.byId.get(journal.id) || { open: 0, due: null };
++      const gross = contactAmount(journal, '1100', 1);
++      const active = selected?.id === journal.id;
++      return `<tr${active ? ' class="matched"' : ''}>
++        <td><a href="#sales-${esc(journal.id)}"${active ? ' aria-current="true"' : ''}>${esc(refOf(journal))}</a></td>
++        <td>${partyCell(journal)}</td><td>${day(journal.date)}</td><td>${day(item.due)}</td>
++        <td class="num">${pounds(gross)}</td><td class="num">${pounds(item.open)}</td>
++        <td>${invoiceBadge(item, gross, reversal, date)}</td>
++      </tr>`;
++    });
++    return `<div class="module-grid">
++      <section class="module-panel" aria-labelledby="sales-list-heading">
++        <div class="panel-head"><h2 id="sales-list-heading">Invoices</h2><a href="#aged-debtors">Aged debtors</a></div>
++        ${table('Sales invoices', ['Invoice', 'Customer', 'Posted', 'Due', ['Total'], ['Outstanding'], 'Status'],
++          rows, 'No sales invoices have been posted.')}
++      </section>
++      ${invoiceDetail(selected, books, date)}
++    </div>`;
++  }
++
++  function salesCreditsAndReceipts(books, type) {
++    const credits = type === 'SC';
++    const heading = credits ? 'Credit notes' : 'Receipts';
++    const rows = books.items.filter(j => txInfo(j).type === type).map(journal => {
++      const reversal = books.reversed.get(journal.id);
++      const item = books.data.byId.get(journal.id) || { open: 0 };
++      const amount = Math.abs(contactAmount(journal, '1100', 1));
++      const invoices = [...new Set(books.data.applied.filter(a => a.credit === journal.id).map(a => a.debit))];
++      const linked = invoices.map(id => {
++        const invoice = books.byId.get(id);
++        return `<a href="#sales-${esc(invoice.id)}">${esc(refOf(invoice))}</a>`;
++      }).join(', ');
++      return `<tr>
++        ${referenceCell(journal)}<td>${partyCell(journal)}</td><td>${day(journal.date)}</td>
++        <td class="num">${pounds(amount)}</td><td class="num">${pounds(Math.abs(item.open))}</td>
++        <td>${linked || '—'}</td><td>${creditBadge(item, amount, reversal)}</td>
++      </tr>`;
++    });
++    return `<section class="module-panel" aria-labelledby="sales-movements-heading">
++      <div class="panel-head"><h2 id="sales-movements-heading">${heading}</h2><a href="#aged-debtors">Aged debtors</a></div>
++      ${table(heading, ['Reference', 'Customer', 'Posted', ['Total'], ['Unallocated'], 'Invoices', 'Status'],
++        rows, credits ? 'No sales credit notes have been posted.' : 'No customer receipts have been posted.')}
++    </section>`;
++  }
++
++  const salesWorkspaceHTML = function salesWorkspaceHTML() {
++    const current = view === 'sales-credits' || view === 'sales-receipts' ? view : 'sales';
++    const date = reportDate();
++    const books = journalData('c', date);
++    const active = activeStep();
++    const campaignActions = {
++      sales: ['may-sales-invoice', 'Raise May invoice'],
++      'sales-credits': ['may-return', 'Process return'],
++      'sales-receipts': ['may-receipt', 'Record receipt'],
++    };
++    const [id, label] = campaignActions[current];
++    const campaignAction = active === id ? stepLink(id, label, active, current === 'sales-receipts') : '';
++    const register = current === 'sales' ? '<a class="btn primary" href="#sales-invoices">Post invoice</a>'
++      : current === 'sales-credits' ? '<a class="btn primary" href="#sales-invoices">Credit note register</a>' : '';
++    const practice = state.done.m12 ? '<a class="btn small" href="#sales-practice">May invoice and receipt practice</a>' : '';
++    const receiptTasks = current === 'sales-receipts' && !campaignAction && !practice
++      ? '<a class="btn" href="#inbox">April receipt tasks</a>' : '';
++    return `<div class="module-page">
++      <header class="module-heading"><div><h1>Sales</h1><p>Customer invoices, receipts and credit notes through ${day(date)}.</p></div>
++        <div class="actions">${register}${campaignAction}${practice}${receiptTasks}</div>
++      </header>
++      ${tabs('Sales workspace', salesTabs, current)}
++      ${current === 'sales' ? salesInvoices(books, date) : salesCreditsAndReceipts(books, current === 'sales-credits' ? 'SC' : 'SR')}
++    </div>`;
++  };
++
++  function purchaseEvidence(active) {
++    const order = state.campaign.po, receipt = state.campaign['goods-receipt'];
++    const dispute = state.campaign['invoice-dispute'], corrected = state.campaign['corrected-invoice'];
++    const hasInvoice = Boolean(dispute || active === 'invoice-dispute');
++    const status = corrected ? badge('Corrected', 'good')
++      : dispute ? badge('On hold', 'warning')
++      : hasInvoice ? badge('Review required', 'warning')
++      : order ? badge('Awaiting documents') : '';
++    let evidence = '<p class="quiet">Purchase orders, goods received notes and supplier invoices appear here as you complete the purchasing work.</p>';
++    if (order) {
++      const amount = pounds(order.unitPence);
++      const billed = hasInvoice ? Number(receipt.qtyReceived) + Number(dispute?.qtyDisputed ?? receipt.qtyOutstanding) : null;
++      const rows = [
++        `<tr><td>Purchase order</td><td>${esc(order.orderRef)}</td><td class="num">${esc(order.qtyOrdered)}</td><td class="num">${amount}</td></tr>`,
++        `<tr><td>Goods received note</td><td>${receipt ? esc(receipt.receiptRef) : 'Pending'}</td><td class="num">${esc(receipt?.qtyReceived ?? '—')}</td>
++          <td class="num">${receipt ? amount : '—'}</td></tr>`,
++        `<tr><td>Supplier invoice</td><td>${hasInvoice ? esc(dispute?.invoiceRef || 'CAL-437') : 'Pending'}</td><td class="num">${esc(billed ?? '—')}</td>
++          <td class="num">${hasInvoice ? amount : '—'}</td></tr>`,
++      ];
++      if (corrected) rows.push(`<tr><td>Corrected invoice</td><td><a href="#journal-c-corrected-invoice">${esc(corrected.invoiceRef)}</a></td>
++        <td class="num">${esc(receipt.qtyReceived)}</td><td class="num">${amount}</td></tr>`);
++      evidence = `<p><a href="#record-calder">${esc(order.supplier)}</a> · ${esc(order.sku)}</p>` +
++        table('Calder three-way match', ['Document', 'Reference', ['Units'], ['Unit cost']], rows, '') +
++        (hasInvoice ? `<p class="quiet">${esc(billed - receipt.qtyReceived)} units overbilled on the original invoice.</p>` : '');
++    }
++    const links = [
++      stepLink('invoice-dispute', dispute ? 'Review invoice check' : 'Review invoice', active, !dispute),
++      stepLink('corrected-invoice', corrected ? 'Review corrected invoice' : 'Post corrected invoice', active, !corrected),
++    ].join('');
++    return `<aside class="module-panel" aria-labelledby="purchase-evidence-heading">
++      <div class="panel-head"><h2 id="purchase-evidence-heading">Three-way match</h2>${status}</div>
++      ${evidence}${links ? `<div class="actions">${links}</div>` : ''}
++    </aside>`;
++  }
++
++  function purchaseBills(books, date, active) {
++    const rows = [...books.byId.values()].reverse().flatMap(journal => {
++      const source = invoiceSource(GUIDED_JOURNALS.get(journal.id));
++      const sourceBill = source?.kind === 'purchase';
++      const type = txInfo(journal).type;
++      if (!sourceBill && !(PARTY[journal.party]?.kind === 's' && ['PI', 'PC'].includes(type))) return [];
++      const paidDirectly = sourceBill && source.control === '1200';
++      const entry = contactAmount(journal, paidDirectly ? '1200' : '2100', -1);
++      const reversal = books.reversed.get(journal.id);
++      const item = books.data.byId.get(journal.id) || { open: 0, due: null };
++      const corrected = journal.id === 'c-corrected-invoice';
++      const due = corrected && !reversal ? campaignById.get('supplier-payment')?.date : item.due;
++      const status = paidDirectly ? badge('Paid', 'good')
++        : entry < 0 ? creditBadge(item, Math.abs(entry), reversal)
++        : invoiceBadge({ ...item, due }, entry, reversal, date);
++      const href = sourceBill ? '#invoice-' + esc(journal.id) : journalHref(journal);
++      const supplier = journal.party ? partyCell(journal) : esc(source.party);
++      return [`<tr>
++        ${referenceCell(journal, href)}<td>${supplier}</td><td>${day(journal.date)}</td><td>${day(due)}</td>
++        <td class="num">${pounds(entry)}</td><td class="num">${pounds(item.open)}</td><td>${status}</td>
++      </tr>`];
++    });
++    const order = state.campaign.po, dispute = state.campaign['invoice-dispute'];
++    if (dispute) {
++      const replaced = Boolean(state.campaign['corrected-invoice']);
++      rows.unshift(`<tr><td><a href="#campaign-invoice-dispute">${esc(dispute.invoiceRef)}</a></td>
++        <td><a href="#record-calder">${esc(dispute.supplier)}</a></td><td>${day(campaignById.get('invoice-dispute')?.date)}</td><td>—</td>
++        <td class="num">${pounds(Math.round(Number(order.netPence) * 1.2))}</td><td class="num">—</td><td>${replaced ? badge('Replaced') : badge('On hold', 'warning')}</td></tr>`);
++    }
++    return `<div class="module-grid">
++      <section class="module-panel" aria-labelledby="bills-heading">
++        <div class="panel-head"><h2 id="bills-heading">Bills</h2><a href="#aged-creditors">Aged creditors</a></div>
++        ${table('Supplier bills', ['Reference', 'Supplier', 'Date', 'Due', ['Total'], ['Outstanding'], 'Status'],
++          rows, 'No supplier bills have been posted.')}
++      </section>
++      ${purchaseEvidence(active)}
++    </div>`;
++  }
++
++  function purchaseOrders(active) {
++    const order = state.campaign.po;
++    const receipt = state.campaign['goods-receipt'];
++    const rows = order ? [`<tr><td><a href="#campaign-po">${esc(order.orderRef)}</a></td><td><a href="#record-calder">${esc(order.supplier)}</a></td>
++      <td>${esc(order.sku)}</td><td class="num">${esc(order.qtyOrdered)}</td><td class="num">${esc(receipt?.qtyOutstanding ?? order.qtyOrdered)}</td>
++      <td class="num">${pounds(order.netPence)}</td><td>${receipt ? badge('Part delivered', 'warning') : badge('Registered', 'good')}</td></tr>`] : [];
++    return `<div class="module-grid">
++      <section class="module-panel" aria-labelledby="orders-heading">
++        <h2 id="orders-heading">Purchase orders</h2>
++        ${table('Purchase orders', ['Order', 'Supplier', 'Item', ['Ordered'], ['Open'], ['Net'], 'Status'],
++          rows, 'No purchase orders have been recorded.')}
++      </section>
++      ${purchaseEvidence(active)}
++    </div>`;
++  }
++
++  function goodsReceived(active) {
++    const receipt = state.campaign['goods-receipt'];
++    const accrual = state.campaign['goods-accrual'];
++    const cleared = Boolean(state.campaign['corrected-invoice']);
++    let posting = '<span class="quiet">Awaiting May close</span>';
++    if (accrual) posting = cleared
++      ? '<a href="#journal-c-corrected-invoice">Accrual cleared</a>'
++      : '<a href="#journal-c-goods-accrual">Accrued</a>';
++    const rows = receipt ? [`<tr><td><a href="#campaign-goods-receipt">${esc(receipt.receiptRef)}</a></td>
++      <td><a href="#campaign-po">${esc(receipt.orderRef)}</a></td>
++      <td><a href="#record-calder">${esc(receipt.supplier)}</a></td>
++      <td>${esc(receipt.sku)}</td><td class="num">${esc(receipt.qtyReceived)}</td><td class="num">${esc(receipt.qtyOutstanding)}</td>
++      <td>${posting}</td></tr>`] : [];
++    return `<div class="module-grid">
++      <section class="module-panel" aria-labelledby="goods-heading">
++        <div class="panel-head"><h2 id="goods-heading">Goods received</h2><a href="#products">Stock records</a></div>
++        ${table('Goods received', ['Receipt', 'Order', 'Supplier', 'Item', ['Received'], ['Open'], 'Posting'],
++          rows, 'No goods received notes have been recorded.')}
++      </section>
++      ${purchaseEvidence(active)}
++    </div>`;
++  }
++
++  function supplierPayments(books, active) {
++    const april = new Set(recCalc().lines.filter(line => line.status === 'matched').map(line => line.task));
++    const june = state.campaign['supplier-bank-match']?.journalId;
++    const rows = books.items.filter(journal => txInfo(journal).type === 'PP').map(journal => {
++      const original = Math.abs(contactAmount(journal, '2100', -1));
++      const item = books.data.byId.get(journal.id) || { open: 0 };
++      const reversal = books.reversed.get(journal.id);
++      const matched = april.has(journal.id) || june === journal.id;
++      const invoices = [...new Set(books.data.applied.filter(a => a.credit === journal.id).map(a => a.debit))];
++      const linked = invoices.map(id => {
++        const invoice = books.byId.get(id);
++        return `<a href="${journalHref(invoice)}">${esc(refOf(invoice))}</a>`;
++      }).join(', ');
++      return `<tr>
++        ${referenceCell(journal)}<td>${partyCell(journal)}</td><td>${day(journal.date)}</td><td class="num">${pounds(original)}</td>
++        <td class="num">${pounds(Math.abs(item.open))}</td><td>${linked || '—'}</td>
++        <td>${reversal ? badge('Reversed') : matched ? badge('Matched', 'good') : badge('Awaiting match')}</td>
++      </tr>`;
++    });
++    const match = stepLink('supplier-bank-match', june ? 'Review June bank match' : 'Match June payment', active, !june);
++    return `<section class="module-panel" aria-labelledby="supplier-payments-heading">
++      <div class="panel-head"><h2 id="supplier-payments-heading">Supplier payments</h2><a href="#bank-reconciliation">April reconciliation</a></div>
++      ${table('Supplier payments', ['Reference', 'Supplier', 'Posted', ['Amount'], ['Unallocated'], 'Invoices', 'Bank match'],
++        rows, 'No supplier payments have been posted.')}
++      ${match ? `<div class="actions">${match}</div>` : ''}
++    </section>`;
++  }
++
++  const purchasesWorkspaceHTML = function purchasesWorkspaceHTML() {
++    const active = activeStep();
++    const books = journalData('s', reportDate());
++    const actions = {
++      'purchase-orders': ['po', 'Register purchase order'],
++      'goods-received': ['goods-receipt', 'Record delivery'],
++      'supplier-payments': ['supplier-payment', 'Release payment'],
++    };
++    const action = actions[view];
++    const button = action && active === action[0] ? stepLink(...action, active, true) : '';
++    const register = view === 'purchases' ? '<a class="btn primary" href="#purchase-invoices">Post bill</a>'
++      : '<a class="btn small" href="#purchase-invoices">Bill register</a>';
++    const content = view === 'purchase-orders' ? purchaseOrders(active)
++      : view === 'goods-received' ? goodsReceived(active)
++      : view === 'supplier-payments' ? supplierPayments(books, active)
++      : purchaseBills(books, reportDate(), active);
++    return `<div class="module-page">
++      <header class="module-heading"><div><h1>Purchases</h1><p>Supplier bills, purchasing records and payments.</p></div>
++        <div class="actions">${button}${register}<a class="btn small" href="#supplier-statements">Reconcile supplier statements</a></div>
++      </header>
++      ${tabs('Purchases workspace', purchaseTabs, view)}
++      ${content}
++    </div>`;
++  };
++  return { salesWorkspaceHTML, purchasesWorkspaceHTML };
++})();
+diff --git a/public/ledger-workspace-ui.js b/public/ledger-workspace-ui.js
+new file mode 100644
+index 0000000..cb6a120
+--- /dev/null
++++ b/public/ledger-workspace-ui.js
+@@ -0,0 +1,148 @@
++/* The learner's queue and overview, drawn from the guided and trading cases. */
++let inboxSelection = '';
++let inboxCompleted = false;
++
++function workspaceDate(date) {
++  return new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' }).format(new Date(date + 'T12:00:00'));
++}
++
++function inboxItems(completed) {
++  const ready = aprilReady();
++  const current = curIdx();
++  const guided = TASKS.flatMap((task, index) => {
++    const done = Boolean(state.done[task.id]);
++    if (done !== completed || (!done && (ready || task.date > today()))) return [];
++    return [{
++      id: task.id, task, index, done, title: task.title, date: task.date,
++      from: task.doc.from || 'Finance team',
++      status: done ? 'Completed' : index !== current ? 'Queued' : task.date < today() ? 'Overdue' : 'Ready',
++    }];
++  });
++  if (!ready) return completed ? guided.reverse() : guided;
++  const next = nextCampaignStep();
++  const campaign = campaignSteps.flatMap(step => {
++    const done = Boolean(state.campaign[step.id]);
++    if (done !== completed) return [];
++    return [{
++      id: step.id, step, done, title: step.title, date: step.date, from: step.role,
++      status: done ? 'Completed' : step === next ? 'Ready' : 'Scheduled',
++    }];
++  });
++  return completed ? campaign.reverse().concat(guided.reverse()) : campaign;
++}
++
++function workspaceStatus(status) {
++  const tone = ['Completed', 'Ready'].includes(status) ? 'good' : ['Overdue', 'On hold'].includes(status) ? 'warning' : '';
++  return `<span class="module-badge ${tone}">${esc(status)}</span>`;
++}
++
++function inboxDetail(item) {
++  if (!item) {
++    let next = '<a class="btn primary" href="#workbench">Review the day</a>';
++    if (aprilReady()) next = '<button type="button" class="btn primary" data-act="portfolio">Download practice portfolio</button>';
++    if (state.done.m12 && !aprilReady()) next = '<a class="btn primary" href="#bank-reconciliation">Finalise April reconciliation</a>';
++    return `<section class="module-panel"><h2>${inboxCompleted ? 'Nothing completed yet' : 'You’re up to date'}</h2>
++      ${inboxCompleted ? '<p class="quiet">Finished work will appear here.</p>' : `<div class="actions">${next}</div>`}</section>`;
++  }
++  const allowed = item.done || ['Ready', 'Overdue'].includes(item.status);
++  const task = item.task;
++  const action = item.step
++    ? `<a class="btn primary" href="#campaign-${item.id}">${item.done ? 'Review task' : 'Open task'}</a>`
++    : `<button class="btn primary" type="button" data-act="inbox-open" data-i="${item.index}">${item.done ? 'Review task' : 'Open task'}</button>`;
++  let evidence = '';
++  if (allowed && task) {
++    evidence = `<details class="inbox-document"><summary>${esc(task.doc.kind)}${task.doc.ref ? ' · ' + esc(task.doc.ref) : ''}</summary>${docHTML(task)}</details>`;
++  }
++  if (allowed && ['invoice-dispute', 'goods-accrual', 'corrected-invoice'].includes(item.id)) {
++    evidence = `<ul class="workspace-evidence">
++      ${state.campaign.po ? '<li><a href="#purchase-orders">Purchase order</a></li>' : ''}
++      ${state.campaign['goods-receipt'] ? '<li><a href="#goods-received">Goods received note</a></li>' : ''}
++      <li><a href="#purchases">Supplier invoice</a></li>
++    </ul>`;
++  }
++  const description = item.done && item.step ? state.campaign[item.id].summary : task?.brief || item.step?.summary || '';
++  return `<section class="module-panel inbox-detail" aria-label="Selected task">
++    <div class="module-heading"><h2>${esc(item.title)}</h2>${workspaceStatus(item.status)}</div>
++    <p class="quiet">${esc(workspaceDate(item.date))} · ${esc(item.from)}</p>
++    ${allowed ? `<p>${esc(description)}</p>${evidence}` : '<p class="quiet">This task opens after the earlier work is complete.</p>'}
++    ${allowed ? `<div class="actions">${action}</div>` : ''}
++  </section>`;
++}
++
++function inboxWorkspaceHTML() {
++  const items = inboxItems(inboxCompleted);
++  const selected = items.find(item => item.id === inboxSelection) || items[0];
++  const hash = inboxCompleted ? 'inbox-completed' : 'inbox';
++  const rows = items.map(item => `<tr${item === selected ? ' class="module-selected"' : ''}>
++    <td><a href="#${hash}-item-${item.id}"${item === selected ? ' aria-current="true"' : ''}>${esc(item.title)}</a></td>
++    <td>${esc(item.from)}</td><td>${workspaceStatus(item.status)}</td>
++  </tr>`).join('');
++  return `<div class="module-page">
++    <div class="module-heading"><h1>Inbox</h1><a class="module-quiet-link" href="#journey">Company journey</a></div>
++    <nav class="module-tabs" aria-label="Inbox views"><a href="#inbox"${!inboxCompleted ? ' aria-current="page"' : ''}>Open</a>
++      <a href="#inbox-completed"${inboxCompleted ? ' aria-current="page"' : ''}>Completed</a></nav>
++    <div class="module-grid">
++      <section class="module-panel"><h2>${inboxCompleted ? 'Completed tasks' : 'To do'}</h2>
++        <div class="scroll"><table><thead><tr><th scope="col">Task</th><th scope="col">From</th><th scope="col">Status</th></tr></thead>
++        <tbody>${rows || '<tr><td colspan="3" class="quiet">No tasks in this view.</td></tr>'}</tbody></table></div>
++      </section>
++      ${inboxDetail(selected)}
++    </div>
++    <div class="module-footer-links"><a href="#workbench">April daily work</a><a href="#bookkeeping">Daily bookkeeping</a><a href="#all-tasks">All guided tasks</a></div>
++  </div>`;
++}
++
++function openInboxTask(index) {
++  const task = TASKS[index];
++  if (!task || (!state.done[task.id] && (index !== curIdx() || task.date > today()))) return;
++  if (!state.done[task.id] && !state.opened[state.day]) {
++    state.opened[state.day] = 1;
++    saveLocal();
++    pushRemote();
++  }
++  cursor = index;
++  evening = false;
++  if (!state.done[task.id] && invoiceTask(task)) location.hash = 'invoice-' + task.id;
++  else if (view === 'workbench') render();
++  else location.hash = 'workbench';
++}
++
++function overviewWorkspaceHTML() {
++  const ready = aprilReady(), open = inboxItems(false);
++  const next = open[0];
++  const m = currentLedger().m;
++  const stageStates = [ready, Boolean(state.campaign['may-close']), Boolean(state.campaign['quarter-vat']), Boolean(state.campaign['board-decision'])];
++  const stageNames = ['Open the books', 'Trade and close', 'Complete the VAT quarter', 'Advise the directors'];
++  const journey = stageNames.map((name, index) => {
++    const status = stageStates[index] ? 'Completed' : index === stageStates.indexOf(false) ? 'In progress' : 'Scheduled';
++    return `<li><div><strong>${name}</strong>${workspaceStatus(status)}</div></li>`;
++  }).join('');
++  const cta = next ? `<a class="btn primary" href="#inbox-item-${next.id}">Open task</a>` :
++    ready ? '<button class="btn primary" data-act="portfolio" type="button">Download practice portfolio</button>' :
++      `<a class="btn primary" href="${state.done.m12 ? '#bank-reconciliation' : '#workbench'}">${state.done.m12 ? 'Finalise reconciliation' : 'Review the day'}</a>`;
++  const brief = next ? next.task?.brief || next.step.summary : ready ? 'The company journey is complete.' : 'Review today’s work before moving on.';
++  const rows = open.slice(0, 4).map(item => `<tr><td><a href="#inbox-item-${item.id}">${esc(item.title)}</a></td>
++    <td>${esc(shortDate(item.date))}</td><td>${workspaceStatus(item.status)}</td></tr>`).join('');
++  return `<div class="module-page">
++    <div class="module-heading"><div><h1>Company overview</h1><p class="quiet">${esc(US)}</p></div></div>
++    <div class="module-grid overview-grid">
++      <div class="overview-work">
++        <section class="module-panel overview-next">
++          <div><span class="quiet">${next ? 'Next task' : 'Inbox'}</span><h2>${esc(next?.title || 'You’re up to date')}</h2><p>${esc(brief)}</p></div>
++          ${cta}
++        </section>
++        <section class="module-metrics" aria-label="Ledger balances">
++          <a href="#bank"><span>Bank balance</span><strong>${gbp(m.bank)}</strong></a>
++          <a href="#aged-debtors"><span>Owed by customers</span><strong>${gbp(m.debtors)}</strong></a>
++          <a href="#aged-creditors"><span>Owed to suppliers</span><strong>${gbp(m.creditors)}</strong></a>
++        </section>
++        <section class="module-panel">
++          <div class="module-heading"><h2>Work queue</h2><a href="#inbox">Open inbox</a></div>
++          <div class="scroll"><table><thead><tr><th scope="col">Task</th><th scope="col">Date</th><th scope="col">Status</th></tr></thead>
++            <tbody>${rows || '<tr><td colspan="3" class="quiet">No open work.</td></tr>'}</tbody></table></div>
++        </section>
++      </div>
++      <section class="module-panel journey-summary"><h2>Company journey</h2><ol>${journey}</ol><a href="#journey">View journey</a></section>
++    </div>
++  </div>`;
++}
+diff --git a/public/workspace.css b/public/workspace.css
+new file mode 100644
+index 0000000..d6cae42
+--- /dev/null
++++ b/public/workspace.css
+@@ -0,0 +1,280 @@
++:root {
++  --paper: #f1f4f4;
++  --sheet: #fff;
++  --ink: #172523;
++  --muted: #4a5c59;
++  --rule: #cdd8d6;
++  --rule-soft: #e8eeed;
++  --accent: #106653;
++  --accent-soft: #ddf0ea;
++  --rail: #162927;
++  --rail-ink: #f4f9f7;
++  --rail-muted: #bacbc7;
++  --rail-line: #37504a;
++}
++#app { display: grid; grid-template-columns: minmax(0, 1fr); }
++.appbar {
++  position: relative;
++  z-index: 3;
++  display: flex;
++  align-items: stretch;
++  gap: clamp(.7rem, 2vw, 2rem);
++  min-height: 3.7rem;
++  padding-inline: clamp(.9rem, 2vw, 2rem);
++  background: var(--rail);
++  color: var(--rail-ink);
++}
++.workspace-brand {
++  display: inline-flex;
++  align-items: center;
++  color: inherit;
++  font-size: 1.28rem;
++  font-weight: 700;
++  white-space: nowrap;
++  text-decoration: none;
++  letter-spacing: -.02em;
++}
++.primary-nav {
++  display: flex;
++  align-items: stretch;
++  flex: 1;
++  min-width: 0;
++  gap: clamp(.18rem, 1.1vw, 1.15rem);
++}
++.primary-nav a {
++  display: flex;
++  align-items: center;
++  padding: .55rem .42rem;
++  border: 0;
++  border-bottom: 3px solid transparent;
++  color: var(--rail-ink);
++  font-size: .95rem;
++  font-weight: 500;
++  white-space: nowrap;
++}
++.primary-nav a:hover,
++.primary-nav a[aria-current="page"] { background: transparent; color: #fff; }
++.primary-nav a:hover { border-bottom-color: #7ab3a1; }
++.primary-nav a[aria-current="page"] { border-bottom-color: #44dbab; font-weight: 700; }
++.appbar :is(a, summary):focus-visible { outline-color: #67dfb9; outline-offset: 3px; }
++.appbar-tools { display: flex; align-items: center; gap: .85rem; margin-inline-start: auto; }
++#workspace-date { color: var(--rail-muted); white-space: nowrap; font-size: .83rem; font-variant-numeric: tabular-nums; }
++#workspace-date[hidden] { display: none; }
++.workspace-menu { position: relative; }
++.workspace-menu summary {
++  display: flex;
++  align-items: center;
++  gap: .48rem;
++  list-style: none;
++  cursor: pointer;
++  font-size: .89rem;
++  white-space: nowrap;
++}
++.workspace-menu summary::-webkit-details-marker { display: none; }
++.workspace-menu summary::after {
++  content: "";
++  width: .36rem;
++  height: .36rem;
++  margin-block-start: -.18rem;
++  border-inline-end: 1.5px solid currentColor;
++  border-block-end: 1.5px solid currentColor;
++  transform: rotate(45deg);
++}
++.workspace-menu nav {
++  position: absolute;
++  z-index: 1;
++  inset-inline-end: 0;
++  top: calc(100% + .95rem);
++  min-width: 13rem;
++  border: 1px solid var(--rule);
++  border-radius: .42rem;
++  padding: .35rem;
++  background: var(--sheet);
++  box-shadow: 0 8px 24px rgb(0 0 0 / .16);
++}
++.workspace-menu nav a {
++  min-height: 2.4rem;
++  display: flex;
++  justify-content: flex-start;
++  margin: 0;
++  border: 0;
++  border-radius: .24rem;
++  padding: .42rem .66rem;
++  background: transparent;
++  color: var(--ink);
++  font-size: .9rem;
++}
++.workspace-menu nav a:hover,
++.workspace-menu nav a[aria-current="page"] { background: var(--accent-soft); color: var(--ink); }
++.workspace-menu nav a:focus-visible { outline-color: var(--accent); outline-offset: -2px; }
++#app:not(.signed-in) .appbar { min-height: 3.35rem; }
++#app:not(.signed-in) .primary-nav { justify-content: flex-end; }
++#app:not(.signed-in) [data-account-required] { display: none; }
++
++main { min-width: 0; padding: 1.55rem clamp(1rem, 2.4vw, 2.6rem) 2.5rem; font-size: 1rem; }
++main > .wrap { max-width: 94rem; margin-inline: auto; }
++main h1 { font-size: clamp(1.65rem, 2.4vw, 2.05rem); font-weight: 700; letter-spacing: -.026em; }
++main h2 { font-size: 1.13rem; letter-spacing: -.015em; }
++main h3 { font-size: 1rem; }
++.btn { border-radius: .36rem; min-height: 2.38rem; padding: .41rem .85rem; font-size: .875rem; }
++.btn.small { font-size: .83rem; }
++.sheet { border-radius: .45rem; }
++.module-page, .overview-work { display: grid; gap: 1rem; min-width: 0; }
++.module-heading {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: .5rem .9rem;
++  min-width: 0;
++}
++.module-heading h1 + p { margin-block-start: .25rem; }
++.module-heading > a:not(.btn), .module-quiet-link { font-size: .9rem; }
++.module-tabs {
++  display: flex;
++  flex-wrap: wrap;
++  gap: .15rem 1rem;
++  border-bottom: 1px solid var(--rule);
++  min-width: 0;
++}
++.module-tabs a {
++  display: inline-flex;
++  align-items: center;
++  min-height: 2.5rem;
++  border: 0;
++  border-bottom: 2px solid transparent;
++  padding: .4rem .6rem;
++  color: var(--muted);
++  font-size: .93rem;
++  font-weight: 500;
++  text-decoration: none;
++}
++.module-tabs a:hover { color: var(--accent); background: transparent; }
++.module-tabs a[aria-current="page"] { background: transparent; color: var(--accent); border-bottom-color: var(--accent); font-weight: 700; }
++.module-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 1rem; align-items: start; min-width: 0; }
++.module-grid > * { min-width: 0; }
++.module-grid.equal { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++.module-grid.triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
++.module-panel {
++  display: flex;
++  flex-direction: column;
++  gap: .8rem;
++  min-width: 0;
++  padding: 1rem;
++  border: 1px solid var(--rule);
++  border-radius: .45rem;
++  background: var(--sheet);
++}
++.module-panel > .actions { margin-top: 0; }
++.module-panel table { font-size: .91rem; }
++.module-panel th {
++  padding: .58rem .65rem;
++  border-right: 0;
++  font-size: .85rem;
++  letter-spacing: 0;
++  text-transform: none;
++}
++.module-panel td { padding: .64rem .65rem; border-right: 0; }
++.module-panel table .num { font-family: var(--body); font-variant-numeric: tabular-nums; }
++.module-panel tbody tr.module-selected > td, .module-panel tr[aria-selected="true"] > td { background: var(--accent-soft); }
++.module-panel tbody tr.module-selected td:first-child { box-shadow: inset 3px 0 var(--accent); }
++.module-badge {
++  display: inline-block;
++  width: fit-content;
++  padding: .15rem .5rem;
++  background: var(--rule-soft);
++  color: var(--muted);
++  font-size: .82rem;
++  font-weight: 600;
++  border-radius: .3rem;
++  white-space: nowrap;
++}
++.module-badge.good { background: var(--good-soft); color: var(--good); }
++.module-badge.warning { background: var(--amber-soft); color: var(--amber); }
++.module-footer-links { display: flex; flex-wrap: wrap; gap: 1rem; font-size: .9rem; }
++.inbox-detail { min-height: 12rem; }
++.inbox-detail > .quiet { font-size: .9rem; }
++.inbox-document { border-block: 1px solid var(--rule); padding-block: .5rem; }
++.inbox-document summary { color: var(--accent); cursor: pointer; font-size: .9rem; font-weight: 600; }
++.inbox-document[open] > .doc { margin-block-start: .6rem; }
++.workspace-evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; list-style: none; margin: 0; padding: 0; }
++.workspace-evidence a { display: block; padding: .32rem 0; }
++
++.overview-grid { grid-template-columns: minmax(0, 2.3fr) minmax(14rem, 1fr); }
++.overview-next {
++  background: var(--accent-soft);
++  flex-direction: row;
++  align-items: center;
++  justify-content: space-between;
++  gap: 1rem;
++}
++.overview-next h2 { margin-block: .3rem; font-size: 1.35rem; }
++.overview-next p { max-width: 56ch; }
++.overview-next > .btn { flex: none; }
++.module-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); min-width: 0; }
++.module-metrics a {
++  display: grid;
++  gap: .28rem;
++  min-width: 0;
++  padding: .62rem .7rem;
++  border-block: 1px solid var(--rule);
++  color: var(--ink);
++  text-decoration: none;
++}
++.module-metrics a + a { border-inline-start: 1px solid var(--rule); }
++.module-metrics a:hover span { text-decoration: underline; }
++.module-metrics span { font-size: .88rem; color: var(--muted); }
++.module-metrics strong { font-size: clamp(1.12rem, 2.15vw, 1.72rem); font-variant-numeric: tabular-nums; }
++.journey-summary ol { margin: 0; padding-inline-start: 1.2rem; }
++.journey-summary li { padding: .58rem 0; }
++.journey-summary li + li { border-top: 1px solid var(--rule); }
++.journey-summary li > div { display: grid; gap: .23rem; }
++.journey-summary li::marker { color: var(--accent); font-weight: 700; }
++.welcome-copy { display: grid; gap: .7rem; padding-block: .4rem; }
++.welcome-copy h1 { font-size: clamp(2rem, 4.6vw, 3.6rem); line-height: 1.05; }
++.welcome-copy p { max-width: 52ch; }
++
++@media (max-width: 70rem) {
++  .appbar { gap: .7rem; }
++  #workspace-date { display: none; }
++}
++@media (max-width: 900px) {
++  #app { display: flex; }
++  .appbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .8rem; padding: .35rem .85rem 0; }
++  .workspace-brand { min-height: 2.5rem; font-size: 1.13rem; }
++  .primary-nav { order: 3; flex: 1 1 100%; flex-wrap: wrap; gap: .1rem .45rem; }
++  .primary-nav a { min-height: 44px; padding-inline: .26rem; font-size: .87rem; }
++  .workspace-menu summary { min-height: 44px; }
++  .workspace-menu nav { top: 100%; }
++  .workspace-menu nav a { min-height: 44px; }
++  #app:not(.signed-in) .primary-nav { justify-content: flex-start; }
++  .module-grid, .module-grid.equal, .module-grid.triple, .overview-grid { grid-template-columns: minmax(0, 1fr); }
++  .module-page, .overview-work { gap: .85rem; }
++  .module-panel { padding: .8rem; }
++  .module-panel table :is(th, td) { padding-inline: .45rem; }
++  .module-tabs { gap: .1rem .35rem; }
++  .module-tabs a { min-height: 44px; }
++  .overview-next { flex-wrap: wrap; }
++  #main .module-metrics a { display: grid; min-width: 0; }
++}
++@media (max-width: 370px) {
++  .module-metrics { grid-template-columns: minmax(0, 1fr); }
++  .module-metrics a + a { border-inline-start: none; border-top: 0; }
++}
++
++.module-badge[data-tone="good"] { background: var(--good-soft); color: var(--good); }
++.module-badge[data-tone="warning"] { background: var(--amber-soft); color: var(--amber); }
++.module-report-toolbar { justify-content: flex-start; }
++.module-report-period { margin: 0; }
++.module-report-period select { border: 1px solid var(--rule); border-radius: .35rem; background: var(--sheet); padding: .4rem .6rem; }
++.module-report-row-button { padding: 0; border: 0; background: transparent; color: var(--accent); text-align: start; cursor: pointer; }
++.module-report-row-button:hover { text-decoration: underline; }
++.module-report-sources small { display: block; color: var(--muted); }
++.module-report-selection { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
++@media (max-width: 900px) {
++  #workspace-date:not([hidden]) { display: inline; }
++}
++@media (max-width: 340px) {
++  .appbar-tools { gap: .45rem; }
++  #workspace-date { font-size: .75rem; }
++}
+diff --git a/tests/bookkeeping.test.mjs b/tests/bookkeeping.test.mjs
+index 088b801..284870e 100644
+--- a/tests/bookkeeping.test.mjs
++++ b/tests/bookkeeping.test.mjs
+@@ -50,7 +50,7 @@ test('bookkeeping routes and submission handlers are integrated with the actual
+ test('bank screen distinguishes missing postings from timing differences', () => {
+   const app = createApp(); april(app);
+   app.run("state.journals = state.journals.filter(j => j.id !== 'm01'); delete state.done.m01;");
+-  const html = app.run('reconcileHTML()');
++  const html = app.run('bankReconciliationWorkspaceHTML()');
+   assert.ok(html.includes('Missing from your cash book'));
+   assert.ok(html.includes('Unpresented cheque at 30 April'));
+   assert.equal(app.run('recCalc().ready'), false);
+-- 
+2.56.1
+
